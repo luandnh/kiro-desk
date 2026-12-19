@@ -1,20 +1,20 @@
 <p align="center">
-<img src="assets/banner.svg" alt="Kiro Desk banner" width="100%"/>
+<img src="https://raw.githubusercontent.com/luandnh/kiro-desk/main/assets/banner.svg" alt="Kiro Desk banner" width="100%"/>
 </p>
 
 <p align="center">
-<a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-yellow.svg" alt="License: MIT"/></a>
+<a href="https://github.com/luandnh/kiro-desk/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-yellow.svg" alt="License: MIT"/></a>
 <a href="https://github.com/luandnh/kiro-desk/actions/workflows/test.yml"><img src="https://github.com/luandnh/kiro-desk/actions/workflows/test.yml/badge.svg" alt="Tests"/></a>
 </p>
 
 <p align="center">
-<a href="README.md">Read in English</a>
+<a href="https://github.com/luandnh/kiro-desk/blob/main/README.md">Read in English</a>
 </p>
 
 Giao diện web workspace cho [`kiro-cli`](https://kiro.dev) thông qua Agent Client Protocol (ACP). Tác vụ dài chạy liên tục phía server; khi kết nối lại, client tự động replay chính xác phần bị lỡ.
 
 <p align="center">
-<img src="assets/demo.gif" alt="Kiro Desk demo" width="100%"/>
+<img src="https://raw.githubusercontent.com/luandnh/kiro-desk/main/assets/demo.gif" alt="Kiro Desk demo" width="100%"/>
 </p>
 
 ## Vì sao chọn Kiro Desk
@@ -28,27 +28,27 @@ Giao diện web workspace cho [`kiro-cli`](https://kiro.dev) thông qua Agent Cl
 ### Tác vụ dài không bị gián đoạn khi mất kết nối
 Gửi prompt, đóng tab giữa chừng, mở lại: transcript bắt kịp đúng chỗ đang dở.
 
-<p align="center"><img src="assets/gifs/reconnect.gif" alt="Mất kết nối và replay" width="85%"/></p>
+<p align="center"><img src="https://raw.githubusercontent.com/luandnh/kiro-desk/main/assets/gifs/reconnect.gif" alt="Mất kết nối và replay" width="85%"/></p>
 
 ### Chats, projects và external sessions
 Tìm kiếm, đổi tên, ghim, nhóm theo ngày. Branch từ bất kỳ lượt nào, sửa tin nhắn hoặc xuất sang Markdown. Nhóm chat theo thư mục project và tiếp tục các session tạo từ terminal hoặc Kiro IDE.
 
-<p align="center"><img src="assets/gifs/chats.gif" alt="Quản lý chat" width="85%"/></p>
+<p align="center"><img src="https://raw.githubusercontent.com/luandnh/kiro-desk/main/assets/gifs/chats.gif" alt="Quản lý chat" width="85%"/></p>
 
 ### Hiển thị phong phú
 Markdown, LaTeX, sơ đồ Mermaid, code highlight, tóm tắt tool call, transcript subagent, widget tương tác inline (`show_widget`) và lựa chọn nhanh (`show_choice`).
 
-<p align="center"><img src="assets/gifs/rendering.gif" alt="Hiển thị phong phú" width="85%"/></p>
+<p align="center"><img src="https://raw.githubusercontent.com/luandnh/kiro-desk/main/assets/gifs/rendering.gif" alt="Hiển thị phong phú" width="85%"/></p>
 
 ### Model, effort và agent cho từng chat
 Chọn riêng cho mỗi chat, theo dõi context usage và credits trực tiếp.
 
-<p align="center"><img src="assets/gifs/model-picker.gif" alt="Chọn model, effort và agent" width="85%"/></p>
+<p align="center"><img src="https://raw.githubusercontent.com/luandnh/kiro-desk/main/assets/gifs/model-picker.gif" alt="Chọn model, effort và agent" width="85%"/></p>
 
 ### Settings, giao diện và PWA
 Quản lý mặc định của kiro, MCP servers, skills và thiết bị đã đăng nhập. Chế độ sáng, tối hoặc theo hệ thống, cột chat tiêu chuẩn hoặc rộng. Cài được lên desktop và màn hình chính.
 
-<p align="center"><img src="assets/gifs/settings.gif" alt="Settings và giao diện" width="85%"/></p>
+<p align="center"><img src="https://raw.githubusercontent.com/luandnh/kiro-desk/main/assets/gifs/settings.gif" alt="Settings và giao diện" width="85%"/></p>
 
 ## Bắt đầu nhanh
 
@@ -118,7 +118,7 @@ Nếu dùng ngoài mạng LAN, hãy đặt reverse proxy TLS phía trước hỗ
 
 ## Bảo mật
 
-Kiro Desk tự động cho phép (một lần) mọi tool call mà kiro yêu cầu quyền, vì vậy quyền truy cập Kiro Desk tương đương quyền shell trên máy. Các rule deny của kiro vẫn được áp dụng và không lưu rule "always allow". Access token chỉ lưu dạng hash và `/api/login` có giới hạn số lần thử sai. Xem thêm [SECURITY.md](SECURITY.md).
+Kiro Desk tự động cho phép (một lần) mọi tool call mà kiro yêu cầu quyền, vì vậy quyền truy cập Kiro Desk tương đương quyền shell trên máy. Các rule deny của kiro vẫn được áp dụng và không lưu rule "always allow". Access token chỉ lưu dạng hash và `/api/login` có giới hạn số lần thử sai. Xem thêm [SECURITY.md](https://github.com/luandnh/kiro-desk/blob/main/SECURITY.md).
 
 ## Phát triển
 
@@ -142,4 +142,4 @@ Kiro Desk được phát triển tiếp từ [casper](https://github.com/joeyshi
 
 ## Giấy phép
 
-MIT. Xem [LICENSE](LICENSE).
+MIT. Xem [LICENSE](https://github.com/luandnh/kiro-desk/blob/main/LICENSE).

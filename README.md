@@ -1,20 +1,20 @@
 <p align="center">
-<img src="assets/banner.svg" alt="Kiro Desk banner" width="100%"/>
+<img src="https://raw.githubusercontent.com/luandnh/kiro-desk/main/assets/banner.svg" alt="Kiro Desk banner" width="100%"/>
 </p>
 
 <p align="center">
-<a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-yellow.svg" alt="License: MIT"/></a>
+<a href="https://github.com/luandnh/kiro-desk/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-yellow.svg" alt="License: MIT"/></a>
 <a href="https://github.com/luandnh/kiro-desk/actions/workflows/test.yml"><img src="https://github.com/luandnh/kiro-desk/actions/workflows/test.yml/badge.svg" alt="Tests"/></a>
 </p>
 
 <p align="center">
-<a href="README.vi.md">Đọc bằng tiếng Việt</a>
+<a href="https://github.com/luandnh/kiro-desk/blob/main/README.vi.md">Đọc bằng tiếng Việt</a>
 </p>
 
 A web workspace for [`kiro-cli`](https://kiro.dev) over its Agent Client Protocol (ACP). Start a long Kiro task and it keeps running server-side; on reconnect, the client replays exactly what it missed.
 
 <p align="center">
-<img src="assets/demo.gif" alt="Kiro Desk demo" width="100%"/>
+<img src="https://raw.githubusercontent.com/luandnh/kiro-desk/main/assets/demo.gif" alt="Kiro Desk demo" width="100%"/>
 </p>
 
 ## Why Kiro Desk
@@ -28,27 +28,27 @@ A web workspace for [`kiro-cli`](https://kiro.dev) over its Agent Client Protoco
 ### Long tasks survive disconnects
 Start a prompt, close the tab mid-turn, reopen: the transcript catches up exactly where it left off.
 
-<p align="center"><img src="assets/gifs/reconnect.gif" alt="Disconnect and replay" width="85%"/></p>
+<p align="center"><img src="https://raw.githubusercontent.com/luandnh/kiro-desk/main/assets/gifs/reconnect.gif" alt="Disconnect and replay" width="85%"/></p>
 
 ### Chats, projects, and external sessions
 Search, rename, pin, and group by date. Branch from any turn, edit a message, or export as Markdown. Group chats by project folder, and continue sessions started in the terminal or Kiro IDE.
 
-<p align="center"><img src="assets/gifs/chats.gif" alt="Chat management and branching" width="85%"/></p>
+<p align="center"><img src="https://raw.githubusercontent.com/luandnh/kiro-desk/main/assets/gifs/chats.gif" alt="Chat management and branching" width="85%"/></p>
 
 ### Rich rendering
 Markdown, LaTeX, Mermaid diagrams, syntax-highlighted code, tool-call summaries, subagent transcripts, inline interactive widgets (`show_widget`), and option prompts (`show_choice`).
 
-<p align="center"><img src="assets/gifs/rendering.gif" alt="Rich rendering and widgets" width="85%"/></p>
+<p align="center"><img src="https://raw.githubusercontent.com/luandnh/kiro-desk/main/assets/gifs/rendering.gif" alt="Rich rendering and widgets" width="85%"/></p>
 
 ### Model, effort, and agent per chat
 Pick them per chat and watch live context usage and credits.
 
-<p align="center"><img src="assets/gifs/model-picker.gif" alt="Model, effort and agent picker" width="85%"/></p>
+<p align="center"><img src="https://raw.githubusercontent.com/luandnh/kiro-desk/main/assets/gifs/model-picker.gif" alt="Model, effort and agent picker" width="85%"/></p>
 
 ### Settings, themes, and PWA
 Manage kiro defaults, MCP servers, skills, and signed-in devices. Light, dark, or system theme, standard or wide column. Installable on desktop and home screen.
 
-<p align="center"><img src="assets/gifs/settings.gif" alt="Settings and themes" width="85%"/></p>
+<p align="center"><img src="https://raw.githubusercontent.com/luandnh/kiro-desk/main/assets/gifs/settings.gif" alt="Settings and themes" width="85%"/></p>
 
 ## Quick start
 
@@ -118,7 +118,7 @@ Beyond your LAN, place a TLS reverse proxy in front that forwards WebSocket upgr
 
 ## Security
 
-Kiro Desk allows every tool call kiro asks permission for, once, so treat access to Kiro Desk as equivalent to a shell on the machine. kiro's deny rules still apply, and no "always allow" rule is saved. The access token is stored only as a hash, and `/api/login` rate-limits failures per address. See [SECURITY.md](SECURITY.md) for reporting vulnerabilities.
+Kiro Desk allows every tool call kiro asks permission for, once, so treat access to Kiro Desk as equivalent to a shell on the machine. kiro's deny rules still apply, and no "always allow" rule is saved. The access token is stored only as a hash, and `/api/login` rate-limits failures per address. See [SECURITY.md](https://github.com/luandnh/kiro-desk/blob/main/SECURITY.md) for reporting vulnerabilities.
 
 ## Development
 
@@ -136,7 +136,7 @@ Workspaces:
 - `web/` — React 18 + Zustand 5 + Vite 6 frontend
 - `server/` — Fastify 5 + WebSocket backend and CLI
 
-Design tokens and UI conventions are documented in [DESIGN.md](DESIGN.md) and [PRODUCT.md](PRODUCT.md). Architecture and development guidelines live in [AGENTS.md](AGENTS.md).
+Design tokens and UI conventions are documented in [DESIGN.md](https://github.com/luandnh/kiro-desk/blob/main/DESIGN.md) and [PRODUCT.md](https://github.com/luandnh/kiro-desk/blob/main/PRODUCT.md). Architecture and development guidelines live in [AGENTS.md](https://github.com/luandnh/kiro-desk/blob/main/AGENTS.md).
 
 ## Attribution
 
@@ -144,4 +144,4 @@ Kiro Desk is a derivative work based on [casper](https://github.com/joeyshi12/ca
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](https://github.com/luandnh/kiro-desk/blob/main/LICENSE).
