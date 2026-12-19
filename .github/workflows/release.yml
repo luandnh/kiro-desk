@@ -6,7 +6,7 @@ on:
 
 permissions:
   contents: write   # create the GitHub release
-  id-token: write   # npm provenance
+  id-token: write   # npm trusted publishing (OIDC)
 
 jobs:
   publish:
@@ -28,15 +28,15 @@ jobs:
             exit 1
           fi
 
+      # trusted publishing needs npm >= 11.5.1
+      - run: npm install -g npm@latest
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
 
       # prepack builds the web app and the server bundle
       - name: Publish to npm
-        run: npm publish --workspace @luandnh/kiro-desk --provenance
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm publish --workspace @luandnh/kiro-desk
 
       - name: Create GitHub release
         run: gh release create "$GITHUB_REF_NAME" --generate-notes --verify-tag
