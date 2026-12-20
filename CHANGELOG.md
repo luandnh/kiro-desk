@@ -5,6 +5,14 @@ All notable changes to Kiro Desk will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-21
+
+### Added
+- **Native Rust Backend (`crates/`)**: Full Axum + Tokio + bundled SQLite/FTS5 backend (`kiro-desk-core`, `kiro-desk-mcp`, `kiro-desk-server`, `kiro-desk-cli`) with HTTP, WebSocket, ACP v3, MCP stdio (`show_widget`, `show_choice` elicitation), and SQLite contract parity plus a standalone `kiro-desk` Rust CLI binary.
+- **Tauri v2 Desktop App (`src-tauri/`)**: Lightweight native desktop shell embedding `kiro-desk-server` in-process with loopback-only single-use WebView cookie bootstrap, self-contained MCP stdio dispatch, macOS overlay titlebar + template tray icon, native OS notifications, Launch at Login, Allow LAN access toggle with OS-clipboard-only token copy, and transparent `window.kiroDesktop` renderer bridge parity.
+- **Electron Desktop App (`desktop/`)**: Desktop wrapper with macOS overlay titlebar, monochrome tray icon, native notifications, OS folder picker, Launch at Login, and Desktop Settings card for LAN access.
+- **CI & Cross-Platform Release Matrix**: Added Rust format/clippy/test/parity CI job (`.github/workflows/test.yml`) and cross-platform Tauri installer + Rust CLI binary release jobs for macOS, Linux, and Windows (`.github/workflows/release.yml`).
+
 ## [1.1.0] - 2026-12-20
 
 ### Added

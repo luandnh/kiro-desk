@@ -2460,7 +2460,7 @@ dependencies = [
 
 [[package]]
 name = "kiro-desk-cli"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "axum",
  "clap",
@@ -2474,7 +2474,7 @@ dependencies = [
 
 [[package]]
 name = "kiro-desk-core"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -2496,7 +2496,7 @@ dependencies = [
 
 [[package]]
 name = "kiro-desk-desktop"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "axum",
  "hex",
@@ -2525,7 +2525,7 @@ dependencies = [
 
 [[package]]
 name = "kiro-desk-mcp"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "hex",
  "serde",
@@ -2536,7 +2536,7 @@ dependencies = [
 
 [[package]]
 name = "kiro-desk-server"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "aes-gcm",
  "axum",
