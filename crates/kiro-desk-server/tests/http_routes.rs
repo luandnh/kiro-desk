@@ -568,6 +568,9 @@ async fn chats_crud_search_analytics_git_and_external_sessions() {
         );
     };
     run_git(&["init", "-q"]);
+    run_git(&["config", "user.name", "Test"]);
+    run_git(&["config", "user.email", "test@example.com"]);
+    run_git(&["config", "commit.gpgsign", "false"]);
     std::fs::write(repo.join("hello.txt"), "initial\n").unwrap();
     run_git(&["add", "hello.txt"]);
     run_git(&["commit", "-q", "-m", "initial commit"]);
