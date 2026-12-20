@@ -112,12 +112,16 @@ impl Config {
 
         let default_agent = pick_string(None, file_cfg.get("defaultAgent"), DEFAULT_AGENT);
 
-        let file_root_raw = pick_string(None, file_cfg.get("fileRoot"), DEFAULT_FILE_ROOT);
+        let file_root_raw = pick_string(
+            env_get("KIRO_DESK_FILE_ROOT").as_deref(),
+            file_cfg.get("fileRoot"),
+            DEFAULT_FILE_ROOT,
+        );
         let file_root = lexical_resolve_cwd(Path::new(&file_root_raw));
 
         let default_sessions = home.join(".kiro").join("sessions");
         let kiro_sessions_raw = pick_string(
-            None,
+            env_get("KIRO_DESK_KIRO_SESSIONS_DIR").as_deref(),
             file_cfg.get("kiroSessionsDir"),
             &default_sessions.to_string_lossy(),
         );
@@ -448,6 +452,10 @@ mod tests {
                 "KIRO_DESK_PORT" => Some("7777".to_string()),
                 "KIRO_DESK_TOKEN" => Some("env-secret".to_string()),
                 "KIRO_DESK_DATA_DIR" => Some(home.join("custom-data").to_string_lossy().into()),
+                "KIRO_DESK_FILE_ROOT" => Some(home.join("file-root").to_string_lossy().into()),
+                "KIRO_DESK_KIRO_SESSIONS_DIR" => {
+                    Some(home.join("custom-sessions").to_string_lossy().into())
+                }
                 _ => None,
             },
             home,
@@ -461,6 +469,8 @@ mod tests {
         assert_eq!(cfg.default_agent, "custom-agent");
         assert_eq!(cfg.max_upload_bytes, 2048);
         assert_eq!(cfg.kiro_desk_data_dir, home.join("custom-data"));
+        assert_eq!(cfg.file_root, home.join("file-root"));
+        assert_eq!(cfg.kiro_sessions_dir, home.join("custom-sessions"));
         assert!(cfg.auth_enabled());
     }
 

@@ -4,6 +4,7 @@ members = [
     "crates/kiro-desk-core",
     "crates/kiro-desk-mcp",
     "crates/kiro-desk-server",
+    "crates/kiro-desk-cli",
 ]
 
 [workspace.package]
@@ -19,6 +20,7 @@ axum = { version = "0.8", features = ["ws", "multipart"] }
 base64 = "0.22"
 bytes = "1"
 chrono = { version = "0.4", features = ["serde"] }
+clap = { version = "4", features = ["derive"] }
 dirs = "6"
 futures-util = "0.3"
 hex = "0.4"

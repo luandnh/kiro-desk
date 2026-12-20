@@ -1,0 +1,23 @@
+[package]
+name = "kiro-desk-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "kiro-desk"
+path = "src/main.rs"
+
+[dependencies]
+axum.workspace = true
+clap.workspace = true
+kiro-desk-core = { path = "../kiro-desk-core" }
+kiro-desk-mcp = { path = "../kiro-desk-mcp" }
+kiro-desk-server = { path = "../kiro-desk-server" }
+serde_json.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
