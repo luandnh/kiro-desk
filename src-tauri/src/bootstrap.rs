@@ -313,4 +313,93 @@ mod tests {
         assert!(!is_loopback_ip("::ffff:192.168.1.10".parse().unwrap()));
         assert!(!is_loopback_ip("fe80::1".parse().unwrap()));
     }
+
+    #[tokio::test]
+    async fn real_tcp_bootstrap_redirects_sets_cookie_and_serves_web_assets() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::{TcpListener, TcpStream};
+
+        let dir = tempdir().unwrap();
+        let web_dist = dir.path().join("web_dist");
+        std::fs::create_dir_all(web_dist.join("assets")).unwrap();
+        std::fs::write(
+            web_dist.join("index.html"),
+            "<!doctype html><html><body><div id=\"root\"></div></body></html>",
+        )
+        .unwrap();
+        std::fs::write(
+            web_dist.join("assets/app.js"),
+            "console.log('kiro-desk-ok');",
+        )
+        .unwrap();
+
+        let mut config = Config::load_with(|_| None, dir.path(), dir.path());
+        config.token = "lan-secret-token".to_string();
+        config.kiro_desk_data_dir = dir.path().join("data");
+        config.kiro_sessions_dir = dir.path().join("sessions");
+        config.file_root = dir.path().to_path_buf();
+        config.default_cwd = dir.path().to_path_buf();
+        config.web_dist = web_dist;
+
+        let db = Arc::new(Database::open(&config.kiro_desk_data_dir).unwrap());
+        let state = Arc::new(AppState::new(config, db));
+        let nonce_store = Arc::new(BootstrapNonce::new());
+        let valid_nonce = nonce_store.issue(Some("/"));
+        let router = build_desktop_router(state, nonce_store);
+
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let service = router.into_make_service_with_connect_info::<SocketAddr>();
+            let _ = axum::serve(listener, service).await;
+        });
+
+        async fn http_get(addr: SocketAddr, path: &str, cookie: Option<&str>) -> String {
+            let mut stream = TcpStream::connect(addr).await.unwrap();
+            let cookie_line = cookie
+                .map(|c| format!("Cookie: {c}\r\n"))
+                .unwrap_or_default();
+            let req = format!(
+                "GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\n{cookie_line}Connection: close\r\n\r\n"
+            );
+            stream.write_all(req.as_bytes()).await.unwrap();
+            let mut buf = Vec::new();
+            stream.read_to_end(&mut buf).await.unwrap();
+            String::from_utf8_lossy(&buf).into_owned()
+        }
+
+        // 1. Bootstrap returns 302 Found with Set-Cookie and Location: /
+        let boot = http_get(addr, &format!("{BOOTSTRAP_PATH}?nonce={valid_nonce}"), None).await;
+        assert!(
+            boot.starts_with("HTTP/1.1 302"),
+            "expected 302 from bootstrap, got: {boot}"
+        );
+        let set_cookie = boot
+            .lines()
+            .find_map(|line| {
+                let (k, v) = line.split_once(':')?;
+                k.eq_ignore_ascii_case("set-cookie").then(|| v.trim())
+            })
+            .expect("bootstrap response must include Set-Cookie");
+        let cookie_pair = set_cookie.split(';').next().unwrap().to_string();
+        assert!(cookie_pair.starts_with("kiro-desk.sid="));
+
+        // 2. `/` serves index.html and `/assets/app.js` serves JS bundle
+        let index = http_get(addr, "/", Some(&cookie_pair)).await;
+        assert!(index.starts_with("HTTP/1.1 200"));
+        assert!(index.contains("<div id=\"root\"></div>"));
+
+        let asset = http_get(addr, "/assets/app.js", Some(&cookie_pair)).await;
+        assert!(asset.starts_with("HTTP/1.1 200"));
+        assert!(asset.contains("kiro-desk-ok"));
+
+        // 3. Authenticated `/api/chats` succeeds with the bootstrapped cookie
+        let chats = http_get(addr, "/api/chats", Some(&cookie_pair)).await;
+        assert!(
+            chats.starts_with("HTTP/1.1 200"),
+            "expected 200 from /api/chats, got: {chats}"
+        );
+
+        server.abort();
+    }
 }

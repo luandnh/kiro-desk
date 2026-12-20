@@ -484,6 +484,10 @@ fn apply_open_at_login(app: &AppHandle, enabled: bool) {
     }
 }
 
+fn is_valid_web_dist(dir: &Path) -> bool {
+    dir.join("index.html").is_file() && dir.join("assets").is_dir()
+}
+
 fn resolve_web_dist(app: &AppHandle, env: &HashMap<String, String>) -> PathBuf {
     if let Some(explicit) = env
         .get("KIRO_DESK_WEB_DIST")
@@ -494,16 +498,23 @@ fn resolve_web_dist(app: &AppHandle, env: &HashMap<String, String>) -> PathBuf {
             return p;
         }
     }
+
+    let dev_dist = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../web/dist");
+    #[cfg(debug_assertions)]
+    if is_valid_web_dist(&dev_dist) {
+        return dev_dist;
+    }
+
     if let Ok(res_dir) = app.path().resource_dir() {
         for rel in ["web", "web/dist"] {
             let candidate = res_dir.join(rel);
-            if candidate.join("index.html").is_file() {
+            if is_valid_web_dist(&candidate) {
                 return candidate;
             }
         }
     }
-    let dev_dist = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../web/dist");
-    if dev_dist.is_dir() {
+
+    if is_valid_web_dist(&dev_dist) {
         return dev_dist;
     }
     PathBuf::from("web/dist")
@@ -691,7 +702,8 @@ fn create_main_window(
         .min_inner_size(f64::from(MIN_WINDOW_WIDTH), f64::from(MIN_WINDOW_HEIGHT))
         .initialization_script(build_initialization_script())
         .on_navigation(move |url| {
-            if rt_nav.is_same_origin(url) {
+            if matches!(url.as_str(), "about:blank" | "about:srcdoc") || rt_nav.is_same_origin(url)
+            {
                 return true;
             }
             if is_allowed_external_url(url.as_str()) {

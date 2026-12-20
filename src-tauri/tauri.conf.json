@@ -25,7 +25,7 @@
       "icons/icon.ico"
     ],
     "resources": {
-      "../web/dist/**/*": "web/"
+      "../web/dist": "web"
     }
   }
 }
