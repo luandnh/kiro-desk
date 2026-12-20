@@ -107,7 +107,7 @@ kiro-cli mcp add --name kiro-desk --agent <agent> --command kiro-desk --args mcp
 
 ## Ứng dụng Desktop
 
-Tải bộ cài độc lập cho macOS (`.dmg` / `.zip`), Linux (`.AppImage` / `.deb`) hoặc Windows (`.exe`) tại [GitHub Releases](https://github.com/luandnh/kiro-desk/releases). Ứng dụng Desktop tích hợp sẵn server Kiro Desk trên runtime Node 24 nhúng trong Electron, tự động đăng nhập cục bộ, tiếp tục chạy tác vụ ở khay hệ thống (system tray / menu bar) khi đóng cửa sổ, hỗ trợ thông báo gốc và chọn thư mục của hệ điều hành.
+Tải bộ cài độc lập cho macOS (`.dmg` / `.zip`), Linux (`.AppImage` / `.deb`) hoặc Windows (`.msi` / `.exe`) — cũng như binary CLI Rust độc lập `kiro-desk` — tại [GitHub Releases](https://github.com/luandnh/kiro-desk/releases). Cả phiên bản Electron (nhúng runtime Node 24) và phiên bản Tauri v2 (nhúng backend Rust native) đều tự động đăng nhập cục bộ, tiếp tục chạy tác vụ ở khay hệ thống (system tray / menu bar) khi đóng cửa sổ, hỗ trợ thông báo gốc và chọn thư mục của hệ điều hành.
 
 Trên macOS, bản build chưa ký có thể bị Gatekeeper chặn. Chạy lệnh sau một lần sau khi chép vào `/Applications`:
 
@@ -115,11 +115,25 @@ Trên macOS, bản build chưa ký có thể bị Gatekeeper chặn. Chạy lệ
 xattr -cr "/Applications/Kiro Desk.app"
 ```
 
-Chạy hoặc đóng gói ứng dụng Desktop từ mã nguồn:
+Chạy hoặc đóng gói ứng dụng Desktop (Electron) từ mã nguồn:
 
 ```bash
-npm run dev:desktop       # build và khởi chạy ứng dụng desktop cục bộ
-npm run package:desktop   # đóng gói bộ cài vào desktop/release/
+npm run dev:desktop       # build và khởi chạy ứng dụng desktop Electron cục bộ
+npm run package:desktop   # đóng gói bộ cài Electron vào desktop/release/
+```
+
+Chạy hoặc đóng gói ứng dụng Desktop native Tauri v2 từ mã nguồn (yêu cầu Rust >= 1.85 qua `rustup`, Tauri v2 CLI và các thư viện WebKitGTK trên Linux bên dưới):
+
+```bash
+cargo install tauri-cli --version "^2"
+npm run dev:tauri         # build web UI và khởi chạy ứng dụng desktop Tauri v2
+npm run build:tauri       # đóng gói bộ cài native vào target/release/bundle/
+```
+
+Trên Linux, cài đặt các thư viện hệ thống WebKitGTK / Tauri v2 trước khi build:
+
+```bash
+sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libssl-dev pkg-config
 ```
 
 ## Cấu hình
@@ -158,11 +172,26 @@ npm run build                     # build shared, web và bundle server
 npm run e2e                       # chạy test end-to-end replay
 ```
 
+### Backend Rust & Tauri v2
+
+Yêu cầu [`rustup`](https://rustup.rs/) (Rust >= 1.85, edition 2024), `cargo install tauri-cli --version "^2"`, và trên Linux cần các gói WebKitGTK ở mục trên (`libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libssl-dev pkg-config`).
+
+```bash
+npm run test:rust                         # chạy tắt cho `cargo test --workspace`
+cargo test --workspace                    # chạy unit test và integration test Rust
+cargo build --release --bin kiro-desk     # build binary CLI/server Rust độc lập
+npx tsx --test tests/rust-parity.test.ts  # chạy bộ test đối chiếu HTTP/WS với binary Rust
+npm run dev:tauri                         # khởi chạy ứng dụng desktop Tauri v2 ở chế độ dev
+npm run build:tauri                       # đóng gói bộ cài desktop Tauri v2
+```
+
 Cấu trúc workspace:
 - `shared/` — kiểu dữ liệu giao thức và DTO dùng chung
 - `web/` — frontend React 19 + Zustand 5 + Vite 8
 - `server/` — backend Fastify 5 + WebSocket và CLI
 - `desktop/` — ứng dụng desktop Electron độc lập và cấu hình đóng gói
+- `crates/` — backend Rust native (`kiro-desk-core`, `kiro-desk-mcp`, `kiro-desk-server`, `kiro-desk-cli`)
+- `src-tauri/` — ứng dụng desktop native Tauri v2
 
 ## Ghi nhận
 

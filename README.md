@@ -107,7 +107,7 @@ kiro-cli mcp add --name kiro-desk --agent <agent> --command kiro-desk --args mcp
 
 ## Desktop App
 
-Download a standalone installer for macOS (`.dmg` / `.zip`), Linux (`.AppImage` / `.deb`), or Windows (`.exe`) from [GitHub Releases](https://github.com/luandnh/kiro-desk/releases). The desktop app bundles the Kiro Desk server on Electron's embedded Node 24 runtime, auto-signs in locally, runs tasks in the system tray when the window is closed, and uses native notifications and folder picking.
+Download a standalone installer for macOS (`.dmg` / `.zip`), Linux (`.AppImage` / `.deb`), or Windows (`.msi` / `.exe`) — as well as the standalone native Rust `kiro-desk` CLI binary — from [GitHub Releases](https://github.com/luandnh/kiro-desk/releases). Both the Electron app (bundled Node 24 runtime) and the native Tauri v2 app (embedded Rust backend) auto-sign in locally, keep tasks running in the system tray when the window is closed, and provide native notifications and folder picking.
 
 On macOS, unsigned builds may be quarantined by Gatekeeper. Clear the quarantine flag once after copying to `/Applications`:
 
@@ -115,11 +115,25 @@ On macOS, unsigned builds may be quarantined by Gatekeeper. Clear the quarantine
 xattr -cr "/Applications/Kiro Desk.app"
 ```
 
-To run or package the desktop app from source:
+To run or package the Electron desktop app from source:
 
 ```bash
-npm run dev:desktop       # build and launch the desktop app locally
-npm run package:desktop   # build installers into desktop/release/
+npm run dev:desktop       # build and launch the Electron desktop app locally
+npm run package:desktop   # build Electron installers into desktop/release/
+```
+
+To run or build the native Tauri v2 desktop app from source (requires Rust >= 1.85 via `rustup`, the Tauri v2 CLI, and Linux WebKitGTK libs below):
+
+```bash
+cargo install tauri-cli --version "^2"
+npm run dev:tauri         # build web UI and launch the Tauri v2 desktop app
+npm run build:tauri       # build native installers into target/release/bundle/
+```
+
+On Linux, install the WebKitGTK / Tauri v2 system libraries first:
+
+```bash
+sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libssl-dev pkg-config
 ```
 
 ## Configuration
@@ -158,11 +172,26 @@ npm run build                     # build shared, web, and server bundle
 npm run e2e                       # end-to-end replay test
 ```
 
+### Rust Backend & Tauri v2
+
+Requires [`rustup`](https://rustup.rs/) (Rust >= 1.85, edition 2024), `cargo install tauri-cli --version "^2"`, and on Linux the WebKitGTK packages listed above (`libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libssl-dev pkg-config`).
+
+```bash
+npm run test:rust                         # alias for `cargo test --workspace`
+cargo test --workspace                    # run Rust unit and integration tests
+cargo build --release --bin kiro-desk     # build standalone native Rust CLI/server binary
+npx tsx --test tests/rust-parity.test.ts  # run HTTP/WS contract parity suite against Rust binary
+npm run dev:tauri                         # launch Tauri v2 desktop app in dev mode
+npm run build:tauri                       # package Tauri v2 desktop installers
+```
+
 Workspaces:
 - `shared/` — shared protocol and DTO types
 - `web/` — React 19 + Zustand 5 + Vite 8 frontend
 - `server/` — Fastify 5 + WebSocket backend and CLI
 - `desktop/` — Electron standalone desktop app and packaging config
+- `crates/` — native Rust backend (`kiro-desk-core`, `kiro-desk-mcp`, `kiro-desk-server`, `kiro-desk-cli`)
+- `src-tauri/` — Tauri v2 native desktop app
 
 Design tokens and UI conventions are documented in [DESIGN.md](https://github.com/luandnh/kiro-desk/blob/main/DESIGN.md) and [PRODUCT.md](https://github.com/luandnh/kiro-desk/blob/main/PRODUCT.md). Architecture and development guidelines live in [AGENTS.md](https://github.com/luandnh/kiro-desk/blob/main/AGENTS.md).
 
