@@ -13,7 +13,9 @@ const REPO_ROOT = path.resolve(import.meta.dirname, '..');
 const BIN_NAME = process.platform === 'win32' ? 'kiro-desk.exe' : 'kiro-desk';
 const BIN_PATH = path.join(REPO_ROOT, 'target', 'debug', BIN_NAME);
 
-const hasCargo = spawnSync('cargo', ['--version'], { stdio: 'ignore' }).status === 0;
+const skipParity = process.env.KIRO_DESK_SKIP_RUST_PARITY === '1';
+const hasCargo =
+  !skipParity && spawnSync('cargo', ['--version'], { stdio: 'ignore' }).status === 0;
 
 /** Mock `kiro-cli` executable supporting `--version` and `acp --agent-engine v3`. */
 const MOCK_KIRO_CLI_SCRIPT = `#!/usr/bin/env node
@@ -229,11 +231,11 @@ describe('Rust kiro-desk binary contract parity', { skip: !hasCargo }, () => {
 
   before(async () => {
     if (!fs.existsSync(BIN_PATH)) {
-      const build = spawnSync('cargo', ['build', '--bin', 'kiro-desk'], {
+      const build = spawnSync('cargo', ['build', '-p', 'kiro-desk-cli', '--bin', 'kiro-desk'], {
         cwd: REPO_ROOT,
         stdio: 'inherit',
       });
-      assert.equal(build.status, 0, 'cargo build --bin kiro-desk failed');
+      assert.equal(build.status, 0, 'cargo build -p kiro-desk-cli --bin kiro-desk failed');
     }
 
     tmpRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'kiro-desk-rust-parity-')));

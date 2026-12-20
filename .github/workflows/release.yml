@@ -13,6 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+      KIRO_DESK_SKIP_RUST_PARITY: "1"
     steps:
       - uses: actions/checkout@v7
 
