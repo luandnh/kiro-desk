@@ -27,3 +27,4 @@ specs/
 # desktop staging and installer builds
 desktop/release/
 desktop/resources/
+src-tauri/gen/

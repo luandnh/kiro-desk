@@ -78,6 +78,8 @@ before(async () => {
 after(() => {
   act(() => root?.unmount());
   delete w.kiroDesktop;
+  delete w.__TAURI_INTERNALS__;
+  delete w.document.documentElement.dataset.desktop;
   api.listDirs = origListDirs;
   api.createProject = origCreateProject;
   api.setChatCwd = origSetChatCwd;
@@ -93,6 +95,8 @@ after(() => {
 
 beforeEach(() => {
   delete w.kiroDesktop;
+  delete w.__TAURI_INTERNALS__;
+  delete w.document.documentElement.dataset.desktop;
   stubListDirs();
   api.createProject = origCreateProject;
   api.setChatCwd = origSetChatCwd;
@@ -179,6 +183,144 @@ describe('web/src/util/desktop bridge helpers', () => {
     w.kiroDesktop = { ...w.kiroDesktop, isDesktop: false, platform: 'darwin' };
     assert.equal(desktop.isDesktop(), false);
     assert.equal(desktop.isMacDesktop(), false);
+  });
+
+  it('detects Tauri via window.__TAURI_INTERNALS__ fallback and delegates all commands identically', async () => {
+    const calls: Array<{ cmd: string; args?: Record<string, unknown> }> = [];
+    const origPlatform = Object.getOwnPropertyDescriptor(w.navigator, 'platform');
+    Object.defineProperty(w.navigator, 'platform', {
+      configurable: true,
+      value: 'MacIntel',
+    });
+
+    try {
+      w.__TAURI_INTERNALS__ = {
+        invoke: async (cmd: string, args?: Record<string, unknown>) => {
+          calls.push({ cmd, args });
+          switch (cmd) {
+            case 'pick_directory':
+              return '/Users/dev/tauri-repo';
+            case 'open_external':
+              return true;
+            case 'get_server_info':
+              return { url: 'http://127.0.0.1:50123' };
+            case 'get_desktop_settings':
+              return {
+                lanAccess: false,
+                lanPort: 4319,
+                lanUrls: [],
+                openAtLogin: false,
+                canSetOpenAtLogin: true,
+                appVersion: '1.1.0',
+              };
+            case 'set_open_at_login':
+              return {
+                lanAccess: false,
+                lanPort: 4319,
+                lanUrls: [],
+                openAtLogin: Boolean(args?.enabled),
+                canSetOpenAtLogin: true,
+                appVersion: '1.1.0',
+              };
+            case 'set_lan_access':
+              return {
+                ok: true,
+                settings: {
+                  lanAccess: Boolean(args?.enabled),
+                  lanPort: 4319,
+                  lanUrls: ['http://192.168.1.99:4319'],
+                  openAtLogin: false,
+                  canSetOpenAtLogin: true,
+                  appVersion: '1.1.0',
+                },
+              };
+            case 'copy_lan_token':
+              return { ok: true };
+            default:
+              throw new Error(`unexpected command: ${cmd}`);
+          }
+        },
+      };
+
+      assert.equal(desktop.isDesktop(), true);
+      assert.equal(desktop.isMacDesktop(), true);
+      assert.equal(await desktop.pickDirectory(), '/Users/dev/tauri-repo');
+      await desktop.openExternal('https://kiro.dev');
+      assert.deepEqual(await desktop.getDesktopServerInfo(), { url: 'http://127.0.0.1:50123' });
+      assert.equal((await desktop.getDesktopSettings())?.appVersion, '1.1.0');
+      assert.equal((await desktop.setOpenAtLogin(true))?.openAtLogin, true);
+      assert.equal((await desktop.setLanAccess(true))?.ok, true);
+      assert.deepEqual(await desktop.copyLanToken(), { ok: true });
+
+      assert.deepEqual(calls, [
+        { cmd: 'pick_directory', args: undefined },
+        { cmd: 'open_external', args: { url: 'https://kiro.dev' } },
+        { cmd: 'get_server_info', args: undefined },
+        { cmd: 'get_desktop_settings', args: undefined },
+        { cmd: 'set_open_at_login', args: { enabled: true } },
+        { cmd: 'set_lan_access', args: { enabled: true } },
+        { cmd: 'copy_lan_token', args: undefined },
+      ]);
+    } finally {
+      if (origPlatform) {
+        Object.defineProperty(w.navigator, 'platform', origPlatform);
+      } else {
+        delete w.navigator.platform;
+      }
+    }
+  });
+
+  it('applyDesktopDocumentSetup sets macOS/other dataset and unregisters service workers in desktop mode', async () => {
+    let unregistered = 0;
+    const fakeNav = {
+      serviceWorker: {
+        getRegistrations: async () => [
+          {
+            unregister: async () => {
+              unregistered++;
+              return true;
+            },
+          },
+        ],
+      },
+    } as unknown as Navigator;
+
+    // Regular browser: returns false and leaves dataset and SW untouched.
+    assert.equal(desktop.applyDesktopDocumentSetup(w.document, fakeNav), false);
+    assert.equal(w.document.documentElement.dataset.desktop, undefined);
+    assert.equal(unregistered, 0);
+
+    // macOS desktop (Electron or Tauri): sets data-desktop="mac" and unregisters SW.
+    w.kiroDesktop = {
+      isDesktop: true,
+      platform: 'darwin',
+      pickDirectory: async () => null,
+      openExternal: async () => true,
+      getServerInfo: async () => ({ url: 'http://127.0.0.1:4319' }),
+    };
+    assert.equal(desktop.applyDesktopDocumentSetup(w.document, fakeNav), true);
+    assert.equal(w.document.documentElement.dataset.desktop, 'mac');
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(unregistered, 1);
+
+    // Non-macOS Tauri fallback: sets data-desktop="other" and unregisters SW.
+    delete w.kiroDesktop;
+    const origPlatform = Object.getOwnPropertyDescriptor(w.navigator, 'platform');
+    const origUa = Object.getOwnPropertyDescriptor(w.navigator, 'userAgent');
+    Object.defineProperty(w.navigator, 'platform', { configurable: true, value: 'Linux x86_64' });
+    Object.defineProperty(w.navigator, 'userAgent', { configurable: true, value: 'Mozilla/5.0 (X11; Linux x86_64)' });
+    try {
+      w.__TAURI_INTERNALS__ = { invoke: async () => null };
+      assert.equal(desktop.applyDesktopDocumentSetup(w.document, fakeNav), true);
+      assert.equal(w.document.documentElement.dataset.desktop, 'other');
+      await new Promise((r) => setTimeout(r, 10));
+      assert.equal(unregistered, 2);
+    } finally {
+      if (origPlatform) Object.defineProperty(w.navigator, 'platform', origPlatform);
+      else delete w.navigator.platform;
+      if (origUa) Object.defineProperty(w.navigator, 'userAgent', origUa);
+      else delete w.navigator.userAgent;
+    }
   });
 });
 

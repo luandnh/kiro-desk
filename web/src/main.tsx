@@ -2,18 +2,12 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App.js';
 import { initPreferences } from './state/preferences.js';
-import { isDesktop, isMacDesktop } from './util/desktop.js';
+import { applyDesktopDocumentSetup } from './util/desktop.js';
 import './styles/theme.css';
 import './styles/app.css';
 
-if (isDesktop()) {
-  document.documentElement.dataset.desktop = isMacDesktop() ? 'mac' : 'other';
-  if ('serviceWorker' in navigator) {
-    navigator.serviceWorker
-      .getRegistrations()
-      .then((regs) => Promise.all(regs.map((r) => r.unregister())))
-      .catch(() => {});
-  }
+if (applyDesktopDocumentSetup()) {
+  // Desktop shell (Electron or Tauri): titlebar dataset applied and service workers skipped.
 } else if ('serviceWorker' in navigator) {
   // PWA update handling. The service worker uses skipWaiting + clientsClaim, so a new deploy
   // takes control of open tabs - but the tab keeps running the cached bundle until reloaded,

@@ -5,6 +5,7 @@ members = [
     "crates/kiro-desk-mcp",
     "crates/kiro-desk-server",
     "crates/kiro-desk-cli",
+    "src-tauri",
 ]
 
 [workspace.package]
