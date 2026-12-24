@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useNavigate } from 'react-router';
 import { useStore } from './state/store.js';
 import { usePreferences } from './state/preferences.js';
@@ -7,6 +7,7 @@ import { sessionController } from './state/sessionController.js';
 import { subscribeOfficeFeed } from './state/officeFeed.js';
 import { useDraftProjectSync } from './state/useDraftProjectSync.js';
 import { useShellRoute } from './state/useShellRoute.js';
+import { useDrawerSwipe } from './util/useDrawerSwipe.js';
 import { Sidebar } from './components/layout/Sidebar.js';
 import { DesktopTitlebar } from './components/layout/DesktopTitlebar.js';
 import { ErrorBoundary } from './components/common/ErrorBoundary.js';
@@ -211,6 +212,16 @@ export function Shell({ onLock }: { onLock: () => void }) {
   const [sidebarWidth, setSidebarWidth] = useState<number>(() => loadSidebarWidth());
   const [searchOpen, setSearchOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  // On a phone the drawer follows the finger: swipe right to open, left to close.
+  const layoutRef = useRef<HTMLDivElement>(null);
+  const workspacePanelOpen = useStore((s) => s.workspacePanelOpen);
+  const swipe = useDrawerSwipe({
+    open: navOpen,
+    enabled: !searchOpen && !shortcutsOpen && !workspacePanelOpen,
+    setOpen: setNavOpen,
+    layoutRef,
+    drawerSelector: '.sidebar',
+  });
 
   const handleSidebarResize = useCallback((next: number) => {
     setSidebarWidth(clampSidebarWidth(next, window.innerWidth, 0));
@@ -310,7 +321,8 @@ export function Shell({ onLock }: { onLock: () => void }) {
 
   const layout = (
     <div
-      className={`layout ${navOpen ? 'nav-open' : ''}`}
+      ref={layoutRef}
+      className={`layout ${navOpen ? 'nav-open' : ''} ${swipe.dragging ? 'drawer-dragging' : ''}`}
       style={{ ['--sidebar-w' as string]: `${sidebarWidth}px` }}
     >
       <Sidebar
@@ -362,9 +374,9 @@ export function Shell({ onLock }: { onLock: () => void }) {
           onReset={handleSidebarReset}
         />
       )}
-      {navOpen && (
+      {(navOpen || swipe.dragging) && (
         <button
-          className="nav-scrim"
+          className={`nav-scrim ${swipe.swiped ? 'nav-scrim-swiped' : ''}`}
           aria-label="Close session panel"
           onClick={() => setNavOpen(false)}
         />

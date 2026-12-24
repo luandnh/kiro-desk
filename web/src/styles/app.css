@@ -279,6 +279,23 @@ html.is-resizing .pane-resizer:hover::after {
       opacity: 0;
     }
   }
+  /* A finger is moving the drawer: it follows `--drawer-p` (0 closed, 1 open) with no
+     transition, and the scrim fades with it. On release the class goes and the normal
+     transition carries the drawer the rest of the way. */
+  .layout.drawer-dragging .sidebar {
+    visibility: visible;
+    transition: none;
+    transform: translateX(calc((var(--drawer-p, 0) - 1) * 100%));
+  }
+  .layout.drawer-dragging .nav-scrim {
+    opacity: var(--drawer-p, 0);
+    transition: none;
+  }
+  /* A swiped drawer's scrim keeps its opacity instead of replaying the fade-in. */
+  .nav-scrim.nav-scrim-swiped {
+    animation: none;
+    transition: opacity 0.15s ease;
+  }
 }
 
 /* 200ms with a slight blur, against Open WebUI's 100ms opacity-only fade: closer to Claude
