@@ -4388,8 +4388,12 @@ button.composer-branch:hover {
   background: none;
   color: var(--n4);
 }
-.ftree-backdrop {
-  display: none;
+/* Desktop only: on a phone the backdrop is the tap-outside-to-close area. Unscoped,
+   this later rule beat the phone rule above and the backdrop never showed. */
+@media (min-width: 769px) {
+  .ftree-backdrop {
+    display: none;
+  }
 }
 .ftree-cwd {
   flex-shrink: 0;
@@ -4569,6 +4573,24 @@ button.composer-branch:hover {
 }
 .wsp-close {
   margin-left: auto;
+  /* Pinned to the row's right edge, so it stays on screen when the tabs scroll. */
+  position: sticky;
+  right: -8px;
+  z-index: 1;
+  flex-shrink: 0;
+  background: var(--n0);
+  box-shadow: -8px 0 8px -4px var(--n0);
+}
+@media (max-width: 768px) {
+  /* Tighter tabs on a phone, so all five fit beside the close button. */
+  .wsp-tabs {
+    padding: 0 8px 0 6px;
+    gap: 0;
+  }
+  .wsp-tab {
+    padding: 0 6px;
+    font-size: 12px;
+  }
 }
 .wsp-body {
   flex: 1;

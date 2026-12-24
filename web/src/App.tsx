@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useNavigate } from 'react-router';
 import { useStore } from './state/store.js';
+import { usePhoneSheetDismiss } from './util/usePhoneSheetDismiss.js';
 import { usePreferences } from './state/preferences.js';
 import { api, logout } from './api/rest.js';
 import { sessionController } from './state/sessionController.js';
@@ -208,6 +209,8 @@ export function Shell({ onLock }: { onLock: () => void }) {
   }, []);
 
   const [navOpen, setNavOpen] = useState(() => window.innerWidth > MOBILE_MAX_WIDTH);
+  // On a phone the drawer is a sheet: Escape and the Back button close it.
+  usePhoneSheetDismiss(navOpen, () => setNavOpen(false));
   const [sidebarWidth, setSidebarWidth] = useState<number>(() => loadSidebarWidth());
   const [searchOpen, setSearchOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
