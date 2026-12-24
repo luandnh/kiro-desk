@@ -309,6 +309,8 @@ struct SessionState {
     turn_state: TurnState,
     recorder: TurnRecorder,
     activity: ActivityTracker,
+    /// kiro background jobs still running in this process, by job id.
+    running_jobs: HashSet<String>,
 }
 
 impl SessionState {
@@ -319,6 +321,7 @@ impl SessionState {
             && !self.turn_state.get().compacting
             && self.pending_permission.is_none()
             && self.choice.is_none()
+            && self.running_jobs.is_empty()
     }
 
     fn is_ghost(&self, has_file: bool) -> bool {
@@ -395,6 +398,7 @@ impl Session {
                 turn_state: TurnState::new(),
                 recorder: TurnRecorder::new(),
                 activity: ActivityTracker::new(),
+                running_jobs: HashSet::new(),
             }),
             lifecycle_lock: AsyncMutex::new(()),
             reload_done: Notify::new(),
@@ -1193,6 +1197,7 @@ impl SessionManager {
 
         let init_res: Result<SessionNewResult, SessionError> = async {
             proc.initialize().await?;
+            s.state.lock().expect("session state").running_jobs.clear();
             let cwd_str = cwd.to_string_lossy().to_string();
 
             if ever_live {
@@ -1461,6 +1466,11 @@ impl SessionManager {
     }
 
     fn handle_notification(&self, s: &Arc<Session>, n: JsonRpcNotification) {
+        if n.method == acp_methods::KIRO_JOB_UPDATE {
+            self.handle_job_update(s, n.params.as_ref());
+            return;
+        }
+
         let replayed_update = n.params.as_ref().and_then(|p| p.get("update"));
         let is_replay_flag = replayed_update
             .and_then(kiro_meta)
@@ -1695,10 +1705,36 @@ impl SessionManager {
             if let Some(lt) = &mut st.last_turn {
                 lt.output = true;
             }
+            st.last_activity_ms = Utc::now().timestamp_millis();
         }
         s.record(KiroDeskEventPayload::SessionUpdate {
             update: update.clone(),
         });
+    }
+
+    /// Tracks kiro's background jobs so the idle sweep and LRU eviction never stop a
+    /// process that still runs one. kiro sends `_kiro/job/update` with `status: "running"`
+    /// when a command moves to the background, and again with its final status.
+    fn handle_job_update(&self, s: &Arc<Session>, params: Option<&Value>) {
+        let Some(p) = params else {
+            return;
+        };
+        let Some(id) = p.get("id").and_then(Value::as_str) else {
+            return;
+        };
+        let mut st = s.state.lock().expect("session state");
+        if let Some(sid) = p.get("sessionId").and_then(Value::as_str)
+            && !sid.is_empty()
+            && sid != st.session_id
+        {
+            return;
+        }
+        if p.get("status").and_then(Value::as_str) == Some("running") {
+            st.running_jobs.insert(id.to_string());
+        } else {
+            st.running_jobs.remove(id);
+        }
+        st.last_activity_ms = Utc::now().timestamp_millis();
     }
 
     fn track_subagent_call(&self, s: &Arc<Session>, subagent_id: &str, update: &Value) {
@@ -1960,6 +1996,7 @@ impl SessionManager {
             let mut st = s.state.lock().expect("session state");
             st.proc = None;
             st.running = false;
+            st.running_jobs.clear();
             st.chat_id.clone()
         };
         self.emit_state_changed(&chat_id);

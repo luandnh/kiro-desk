@@ -31,6 +31,8 @@ pub mod acp_methods {
     pub const STEER_CLEAR: &str = "_session/steer/clear";
     pub const CHECKPOINT_REVERT: &str = "_kiro/checkpoint/revertMultiple";
     pub const KIRO_AGENT_NOT_FOUND: &str = "_kiro/customAgent/not_found";
+    /// kiro reports a background job starting, and again when it ends.
+    pub const KIRO_JOB_UPDATE: &str = "_kiro/job/update";
 }
 
 // -----------------------------------------------------------------------------

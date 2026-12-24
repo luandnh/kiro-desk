@@ -35,6 +35,8 @@ use tempfile::TempDir;
 ///   isolated updates (`agent_message_chunk` and `tool_call`), then finishes the parent call.
 /// - `hold_turn`: keeps the turn open until `session/cancel` or `steer` arrives.
 /// - `fail_turn`: writes stderr diagnostic and returns JSON-RPC error.
+/// - `bg_job_start` / `bg_job_end`: sends `_kiro/job/update` for job `job-1` as running /
+///   completed, then ends the turn.
 const MOCK_ACP_SCRIPT: &str = r#"
 import fs from 'node:fs';
 import path from 'node:path';
@@ -215,6 +217,19 @@ async function handlePrompt(id, params) {
           },
         },
       },
+    });
+    send({ jsonrpc: '2.0', id, result: { stopReason: 'end_turn' } });
+    return;
+  }
+
+  if (text.includes('bg_job_start') || text.includes('bg_job_end')) {
+    notify('_kiro/job/update', {
+      sessionId: sid,
+      id: 'job-1',
+      kind: 'shell',
+      description: 'long command',
+      status: text.includes('bg_job_start') ? 'running' : 'completed',
+      startedAt: new Date().toISOString(),
     });
     send({ jsonrpc: '2.0', id, result: { stopReason: 'end_turn' } });
     return;
@@ -1667,6 +1682,49 @@ async fn lru_eviction_never_evicts_active_turn_and_dispose_all_cleans_up() {
 
     h.manager.dispose_all_and_wait().await;
     assert_eq!(h.manager.live_count(), 0);
+}
+
+#[tokio::test]
+async fn idle_sweep_keeps_a_session_with_a_running_background_job() {
+    let h = TestHarness::new(2, 100, true);
+    let chat = h
+        .manager
+        .create_chat(CreateChatOptions::default())
+        .await
+        .unwrap();
+    let chat_id = chat.summary.chat_id;
+    let store = h.manager.get_store(&chat_id).unwrap();
+    let mut rx = store.subscribe();
+
+    h.manager
+        .run_prompt(&chat_id, text_prompt("bg_job_start"), None, false)
+        .await
+        .unwrap();
+    wait_for_event(&mut rx, Duration::from_secs(5), |e| {
+        matches!(e.payload, KiroDeskEventPayload::TurnEnded { .. })
+    })
+    .await;
+
+    // The turn is over but the job still runs: the sweep must leave the process alone.
+    h.manager.stop_idle_processes(i64::MAX / 2);
+    let d = h.manager.get_detail(&chat_id).await.unwrap();
+    assert_eq!(d.summary.liveness, SessionLiveness::Live);
+
+    h.manager
+        .run_prompt(&chat_id, text_prompt("bg_job_end"), None, false)
+        .await
+        .unwrap();
+    wait_for_event(&mut rx, Duration::from_secs(5), |e| {
+        matches!(e.payload, KiroDeskEventPayload::TurnEnded { .. })
+    })
+    .await;
+
+    // The job ended, so the session is idle again and the sweep stops it.
+    h.manager.stop_idle_processes(i64::MAX / 2);
+    let d = h.manager.get_detail(&chat_id).await.unwrap();
+    assert_eq!(d.summary.liveness, SessionLiveness::Dormant);
+
+    h.manager.dispose_all_and_wait().await;
 }
 
 async fn wait_for_office<F>(
