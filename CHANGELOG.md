@@ -5,6 +5,19 @@ All notable changes to Kiro Desk will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.0] - 2027-01-01
+
+### Added
+- **Agent Office 2.5D & Interactivity**: Upgraded the live agent office with modular chibi sprites, a 2.5D room layout, interactive tooltips, pings, and props.
+- **Phone Drawer Swipe**: Added finger-tracking swipe gestures on phones (`<= 768px`) to open and close the sessions drawer, with left-edge Back-gesture guarding and horizontal-scroll exclusions (#15, thanks @jecozh).
+
+### Fixed
+- **Background Job Liveness**: Track `_kiro/job/update` notifications so sessions with running background jobs stay live and are not stopped by the idle sweep or LRU eviction (#13, thanks @jecozh).
+- **Phone Sheet Dismiss**: Scoped the desktop file-tree backdrop rule to `min-width: 769px`, pinned the workspace close button to the tab row edge, and added Escape/Back dismissal for phone sheets (#14, thanks @jecozh).
+
+### Changed
+- **Dependencies**: Updated `react-markdown` to 10.1.0, `zustand` to 5.1.1, `typescript` to 7.1.2, `@vitejs/plugin-react` to 6.4.0, and `jsdom` to 31.3.0.
+
 ## [1.5.2] - 2026-12-24
 
 ### Fixed
