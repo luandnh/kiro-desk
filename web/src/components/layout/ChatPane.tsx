@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useMemo, useState, useEffect, useRef } from 'react';
 import { Link, useInRouterContext } from 'react-router';
+import { usePhoneSheetDismiss } from '../../util/usePhoneSheetDismiss.js';
 import { useStore } from '../../state/store.js';
 import { usePreferences } from '../../state/preferences.js';
 import { pathForOffice } from '../../util/route.js';
@@ -93,6 +94,7 @@ export function ChatPane({ isDraft, navOpen, onToggleNav }: Props) {
   const showTree = useStore((s) => s.workspacePanelOpen);
   const setShowTree = useStore((s) => s.setWorkspacePanelOpen);
   const toggleTree = useStore((s) => s.toggleWorkspacePanel);
+  usePhoneSheetDismiss(showTree, () => setShowTree(false));
   const splitOpen = useStore((s) => s.splitOpen);
   const splitChatId = useStore((s) => s.splitChatId);
   const splitFocused = useStore((s) => s.splitFocused);
