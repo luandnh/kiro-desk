@@ -18,7 +18,7 @@
     "mermaid": "^11.4.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "react-markdown": "^9.0.1",
+    "react-markdown": "^10.1.0",
     "react-router": "7.18.8",
     "rehype-katex": "^7.0.1",
     "rehype-raw": "7.0.0",
