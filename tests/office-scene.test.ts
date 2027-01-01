@@ -62,6 +62,20 @@ import {
   pixelsToSvgRects,
 } from '../web/src/util/pixelAgent/compositor.js';
 import {
+  OFFICE_OBJECTS,
+  activeReactionFor,
+  addObjectEffect,
+  agentClickLine,
+  createInteractionState,
+  hasActiveObjectEffect,
+  hitTestOfficeObject,
+  nextSkyMode,
+  objectEffectProgress,
+  pingAgent,
+  stepInteractionState,
+  triggerStartleWave,
+} from '../web/src/util/officeInteractions.js';
+import {
   DEFAULT_OFFICE_WIDTH,
   MAX_OFFICE_WIDTH,
   MIN_OFFICE_WIDTH,
@@ -253,6 +267,7 @@ describe('officeSprites: personas and palette', () => {
       'officeScene.ts',
       'officeSprites.ts',
       'officeArt.ts',
+      'officeInteractions.ts',
       'pixelAgent/palette.ts',
       'pixelAgent/layers.ts',
       'pixelAgent/compositor.ts',
@@ -1031,5 +1046,43 @@ describe('OfficeScene: shared mode', () => {
         assert.ok(ch.y >= zone.y && ch.y <= zone.y + zone.height, `${ch.id} y stays in zone`);
       }
     }
+  });
+});
+
+describe('officeInteractions', () => {
+  it('hit-tests all 8 interactive office objects and cycles sky lighting', () => {
+    assert.equal(OFFICE_OBJECTS.length, 8);
+    for (const obj of OFFICE_OBJECTS) {
+      const hit = hitTestOfficeObject(obj.x + obj.w / 2, obj.y + obj.h / 2);
+      assert.equal(hit?.id, obj.id);
+    }
+    assert.equal(hitTestOfficeObject(150, 115), null);
+    assert.equal(nextSkyMode('dusk'), 'night');
+    assert.equal(nextSkyMode('night'), 'day');
+    assert.equal(nextSkyMode('day'), 'dusk');
+  });
+
+  it('triggers staggered startle waves, status-aware agent pings, and decaying object effects', () => {
+    const state = createInteractionState();
+    triggerStartleWave(state, ['main', 'sub-1'], true);
+    assert.equal(hasActiveObjectEffect(state, 'door'), true);
+    // Startle has a brief stagger delay before becoming active.
+    assert.equal(activeReactionFor(state, 'main'), null);
+    stepInteractionState(state, 100);
+    assert.equal(activeReactionFor(state, 'main')?.text, '!');
+    assert.ok(objectEffectProgress(state, 'door') > 0);
+
+    const a = agent({ id: 'main' }, 'editing');
+    const line1 = pingAgent(state, a);
+    const line2 = pingAgent(state, a);
+    assert.ok(line1.length > 0 && line2.length > 0);
+    assert.notEqual(line1, line2);
+    assert.equal(activeReactionFor(state, 'main')?.kind, 'ping');
+    assert.equal(agentClickLine(agent({ id: 'x' }, 'waitingPermission'), 0), 'Waiting for your OK in chat!');
+
+    addObjectEffect(state, 'server', 500);
+    assert.equal(hasActiveObjectEffect(state, 'server'), true);
+    for (let i = 0; i < 6; i++) stepInteractionState(state, 100);
+    assert.equal(hasActiveObjectEffect(state, 'server'), false);
   });
 });

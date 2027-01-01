@@ -10,7 +10,22 @@ import {
   saveOfficeWidth,
 } from '../../state/panelSizes.js';
 import { activityKindOf, STATIONS, type OfficeStation } from '../../util/officeActivity.js';
-import { BOOKS, FURNITURE as F, ROOM } from '../../util/officeArt.js';
+import { BOOKS, FURNITURE as F, ROOM, SKY_THEMES } from '../../util/officeArt.js';
+import {
+  activeReactionFor,
+  addObjectEffect,
+  createInteractionState,
+  hasActiveObjectEffect,
+  hitTestOfficeObject,
+  nextSkyMode,
+  objectEffectProgress,
+  pingAgent,
+  stepInteractionState,
+  triggerStartleWave,
+  type InteractiveObjectDef,
+  type InteractiveObjectId,
+  type OfficeInteractionState,
+} from '../../util/officeInteractions.js';
 import {
   crispCanvasMetrics,
   MAX_STEP_MS,
@@ -25,12 +40,15 @@ import {
 } from '../../util/officeScene.js';
 import {
   animationFrame,
+  archetypeForAgent,
   characterVisualHeight,
   drawCharacter,
   resolveThemePalette,
+  type Archetype,
   type PixelContext,
   type SpritePalette,
 } from '../../util/officeSprites.js';
+import { agentActivityLabel } from './OfficeAgentList.js';
 import { ResizeHandle } from '../common/ResizeHandle.js';
 
 /** The canvas 2D subset the office draws with, so tests can drive it with a recorder. */
@@ -287,6 +305,27 @@ function drawText(
   ctx.fillText(text, Math.round(x), Math.round(y));
 }
 
+function drawOutlineHighlight(
+  ctx: OfficeDrawContext,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  elapsedMs: number,
+): void {
+  const a = 0.45 + 0.35 * pulse(elapsedMs, 1100);
+  alphaRect(ctx, a, x - 1, y - 1, w + 2, 1, '#fff3c4');
+  alphaRect(ctx, a, x - 1, y + h, w + 2, 1, '#fff3c4');
+  alphaRect(ctx, a, x - 1, y, 1, h, '#fff3c4');
+  alphaRect(ctx, a, x + w, y, 1, h, '#fff3c4');
+}
+
+function hoveredObjectId(interactions?: OfficeInteractionState): InteractiveObjectId | null {
+  return interactions?.hover?.kind === 'object'
+    ? (interactions.hover.id as InteractiveObjectId)
+    : null;
+}
+
 /* ---------- 1. Room Architecture: Back Wall, Warm Floor & Multi-Zone Surfaces ---------- */
 
 /** 3/4 Back wall: warm cream plaster upper, cedar chair rail, oak wainscoting, baseboard. */
@@ -420,17 +459,22 @@ function drawFloorZones(ctx: OfficeDrawContext): void {
 /* ---------- Back Wall Fixtures (Door, Art, Clock, Panoramic Window, Wall Boards) ---------- */
 
 /** Tall wooden entrance door on the back wall (34px tall > 28px character height). */
-function drawWallDoor(ctx: OfficeDrawContext): void {
+function drawWallDoor(
+  ctx: OfficeDrawContext,
+  elapsedMs: number,
+  interactions?: OfficeInteractionState,
+): void {
   const x = 13;
   const y = 6;
   const w = 24;
   const h = 34;
+  const sky = SKY_THEMES[interactions?.sky ?? 'dusk'];
   // Door casing + transom light.
   box(ctx, x - 2, y - 1, w + 4, h + 1, F.woodShade, F.woodOutline, F.woodHi);
   rect(ctx, x, y, w, h, F.door);
   rect(ctx, x, y, w, 1, F.doorHi);
-  // Frosted upper window pane with soft sky glint.
-  box(ctx, x + 4, y + 4, w - 8, 12, ROOM.glassMid, F.woodOutline, F.doorHi);
+  // Frosted upper window pane matching current sky lighting.
+  box(ctx, x + 4, y + 4, w - 8, 12, sky.mid, F.woodOutline, F.doorHi);
   rect(ctx, x + 5, y + 5, 3, 9, ROOM.glassGlint);
   rect(ctx, x + 9, y + 5, 1, 6, ROOM.glassGlint);
   // Lower recessed wood panel + brass handle.
@@ -440,6 +484,15 @@ function drawWallDoor(ctx: OfficeDrawContext): void {
   // Warm sconce lamp above the door.
   box(ctx, x + w / 2 - 4, y - 4, 8, 2, F.paper, F.woodOutline, F.white);
   alphaRect(ctx, 0.16, x + w / 2 - 6, y - 2, 12, 4, ROOM.sunShaft);
+  if (hasActiveObjectEffect(interactions, 'door')) {
+    const p = objectEffectProgress(interactions, 'door');
+    const spread = Math.round(p * 10);
+    alphaRect(ctx, 0.75 * (1 - p), x - 2 - spread, y + 14, 2, 6, '#fff3c4');
+    alphaRect(ctx, 0.75 * (1 - p), x + w + spread, y + 14, 2, 6, '#fff3c4');
+  }
+  if (hoveredObjectId(interactions) === 'door') {
+    drawOutlineHighlight(ctx, x - 2, y - 1, w + 4, h + 1, elapsedMs);
+  }
 }
 
 /** Framed botanical wall print. */
@@ -480,7 +533,7 @@ function drawWallClock(ctx: OfficeDrawContext, x: number, y: number, size = 14):
   rect(ctx, cx, cy, 1, 1, '#c9544d');
 }
 
-/** Panoramic 3-pane window with dusk sky gradient, stars, moon, and wood sill. */
+/** Panoramic 3-pane window supporting interactive Day / Dusk / Night sky lighting. */
 function drawPanoramicWindow(
   ctx: OfficeDrawContext,
   x: number,
@@ -488,55 +541,75 @@ function drawPanoramicWindow(
   w: number,
   h: number,
   elapsedMs: number,
+  interactions?: OfficeInteractionState,
 ): void {
+  const sky = SKY_THEMES[interactions?.sky ?? 'dusk'];
   // Deep window sill + shadow under sill.
   alphaRect(ctx, 0.16, x - 2, y + h + 3, w + 4, 2, ROOM.shadow);
-  box(ctx, x, y, w, h, ROOM.glassTop, F.woodOutline, F.woodHi);
-  // Dusk gradient sky (top -> mid -> warm horizon).
-  rect(ctx, x + 1, y + 1, w - 2, Math.floor(h * 0.45), ROOM.glassTop);
-  rect(ctx, x + 1, y + 1 + Math.floor(h * 0.45), w - 2, Math.floor(h * 0.32), ROOM.glassMid);
-  rect(ctx, x + 1, y + 1 + Math.floor(h * 0.77), w - 2, h - 2 - Math.floor(h * 0.77), ROOM.glassBot);
-  // Twinkling stars.
-  for (let i = 0; i < 12; i++) {
-    const seed = ((i + 3) * 2246822519) % 1000003;
-    const sx = x + 4 + (seed % (w - 8));
-    const sy = y + 2 + ((seed >>> 6) % Math.max(4, Math.floor(h * 0.6)));
-    const twinkle = 0.3 + 0.6 * pulse(elapsedMs, 2400 + (i % 5) * 600, (seed % 97) / 97);
-    alphaRect(ctx, twinkle, sx, sy, 1, 1, ROOM.star);
+  box(ctx, x, y, w, h, sky.top, F.woodOutline, F.woodHi);
+  rect(ctx, x + 1, y + 1, w - 2, Math.floor(h * 0.45), sky.top);
+  rect(ctx, x + 1, y + 1 + Math.floor(h * 0.45), w - 2, Math.floor(h * 0.32), sky.mid);
+  rect(ctx, x + 1, y + 1 + Math.floor(h * 0.77), w - 2, h - 2 - Math.floor(h * 0.77), sky.bot);
+  if (sky.stars) {
+    for (let i = 0; i < 12; i++) {
+      const seed = ((i + 3) * 2246822519) % 1000003;
+      const sx = x + 4 + (seed % (w - 8));
+      const sy = y + 2 + ((seed >>> 6) % Math.max(4, Math.floor(h * 0.6)));
+      const twinkle = 0.3 + 0.6 * pulse(elapsedMs, 2400 + (i % 5) * 600, (seed % 97) / 97);
+      alphaRect(ctx, twinkle, sx, sy, 1, 1, ROOM.star);
+    }
   }
-  // Soft crescent moon on the right pane.
-  const mx = x + w - 14;
-  const my = y + 7;
-  rect(ctx, mx - 2, my - 2, 5, 5, ROOM.moon);
-  rect(ctx, mx, my - 2, 4, 5, ROOM.glassTop);
-  // Subtle diagonal glass reflections.
+  if (sky.moon) {
+    const mx = x + w - 14;
+    const my = y + 7;
+    rect(ctx, mx - 2, my - 2, 5, 5, ROOM.moon);
+    rect(ctx, mx, my - 2, 4, 5, sky.top);
+  }
+  if (sky.sun) {
+    const mx = x + w - 15;
+    const my = y + 7;
+    rect(ctx, mx - 2, my - 2, 5, 5, ROOM.sun);
+    alphaRect(ctx, 0.3, mx - 4, my - 4, 9, 9, ROOM.sun);
+  }
+  if (sky.clouds) {
+    const drift = elapsedMs > 0 ? Math.round(wave(elapsedMs, 18000) * 16) : 0;
+    rect(ctx, x + 8 + (drift % 14), y + 8, 12, 3, ROOM.cloud);
+    rect(ctx, x + 10 + (drift % 14), y + 7, 7, 2, ROOM.cloud);
+    rect(ctx, x + 38 - (drift % 10), y + 11, 10, 3, ROOM.cloud);
+  }
   alphaRect(ctx, 0.14, x + 6, y + 2, 4, h - 4, ROOM.glassGlint);
   alphaRect(ctx, 0.1, x + 36, y + 2, 5, h - 4, ROOM.glassGlint);
-  // 3-pane mullions & top frame.
   const pane = Math.floor(w / 3);
   rect(ctx, x + pane, y, 2, h, F.wood);
   rect(ctx, x + pane * 2, y, 2, h, F.wood);
   rect(ctx, x, y + Math.floor(h * 0.65), w, 1, F.woodShade);
-  // Projecting wood sill.
   box(ctx, x - 2, y + h, w + 4, 2, F.woodHi, F.woodOutline, F.white);
+  if (hoveredObjectId(interactions) === 'window') {
+    drawOutlineHighlight(ctx, x - 2, y - 1, w + 4, h + 4, elapsedMs);
+  }
 }
 
-/** Soft cool-moonlight + warm twilight shafts cast from the night window onto the wood floor. */
-function drawWindowLightShafts(ctx: OfficeDrawContext, elapsedMs: number): void {
-  const breathe = elapsedMs > 0 ? 0.11 + 0.03 * pulse(elapsedMs, 7200) : 0.115;
+/** Soft sky-matched light shafts cast from the panoramic window onto the warm wood floor. */
+function drawWindowLightShafts(
+  ctx: OfficeDrawContext,
+  elapsedMs: number,
+  interactions?: OfficeInteractionState,
+): void {
+  const mode = interactions?.sky ?? 'dusk';
+  const sky = SKY_THEMES[mode];
+  const baseAlpha = mode === 'day' ? 0.16 : mode === 'night' ? 0.1 : 0.115;
+  const breathe = elapsedMs > 0 ? baseAlpha + 0.03 * pulse(elapsedMs, 7200) : baseAlpha;
   for (let i = 0; i < 44; i += 2) {
     const t = i / 44;
     const alpha = breathe * (1 - t * 0.88);
     const shift = Math.round(i * 0.3);
-    // Cool moonlight shaft from all 3 window panes.
-    alphaRect(ctx, alpha, 84 + shift, WALL_H + i, 21, 2, ROOM.moonShaft);
-    alphaRect(ctx, alpha, 110 + shift, WALL_H + i, 21, 2, ROOM.moonShaft);
-    alphaRect(ctx, alpha, 136 + shift, WALL_H + i, 19, 2, ROOM.moonShaft);
-    // Subtle soft highlight core near the window sill.
+    alphaRect(ctx, alpha, 84 + shift, WALL_H + i, 21, 2, sky.shaft);
+    alphaRect(ctx, alpha, 110 + shift, WALL_H + i, 21, 2, sky.shaft);
+    alphaRect(ctx, alpha, 136 + shift, WALL_H + i, 19, 2, sky.shaft);
     if (i < 16) {
-      alphaRect(ctx, alpha * 0.45, 86 + shift, WALL_H + i, 17, 2, ROOM.sunShaft);
-      alphaRect(ctx, alpha * 0.45, 112 + shift, WALL_H + i, 17, 2, ROOM.sunShaft);
-      alphaRect(ctx, alpha * 0.45, 138 + shift, WALL_H + i, 15, 2, ROOM.sunShaft);
+      alphaRect(ctx, alpha * 0.45, 86 + shift, WALL_H + i, 17, 2, sky.shaftCore);
+      alphaRect(ctx, alpha * 0.45, 112 + shift, WALL_H + i, 17, 2, sky.shaftCore);
+      alphaRect(ctx, alpha * 0.45, 138 + shift, WALL_H + i, 15, 2, sky.shaftCore);
     }
   }
   if (elapsedMs <= 0) return;
@@ -547,12 +620,16 @@ function drawWindowLightShafts(ctx: OfficeDrawContext, elapsedMs: number): void 
     const by = WALL_H + 6 + ((seed >>> 7) % 30);
     const x = bx + Math.sin(sec * 0.32 + i * 1.7) * 3;
     const y = by + Math.cos(sec * 0.24 + i * 0.9) * 2;
-    alphaRect(ctx, 0.16 + 0.18 * pulse(elapsedMs, 5600 + i * 450, i * 0.19), x, y, 1, 1, ROOM.moonShaft);
+    alphaRect(ctx, 0.16 + 0.18 * pulse(elapsedMs, 5600 + i * 450, i * 0.19), x, y, 1, 1, sky.shaftCore);
   }
 }
 
 /** Wall-mounted Brainstorm Whiteboard & Kanban Sticky-Notes Board (zero floor obstruction!). */
-function drawWallMeetingBoards(ctx: OfficeDrawContext): void {
+function drawWallMeetingBoards(
+  ctx: OfficeDrawContext,
+  elapsedMs: number,
+  interactions?: OfficeInteractionState,
+): void {
   // Wall Whiteboard (left of Meeting Corner).
   const wx = 170;
   const wy = 7;
@@ -602,6 +679,9 @@ function drawWallMeetingBoards(ctx: OfficeDrawContext): void {
   for (const [nx, ny, col] of notes) {
     rect(ctx, nx, ny, 7, 4, col);
     rect(ctx, nx + 1, ny + 1, 4, 1, F.metalMid);
+  }
+  if (hoveredObjectId(interactions) === 'whiteboard' || hasActiveObjectEffect(interactions, 'whiteboard')) {
+    drawOutlineHighlight(ctx, wx - 1, wy - 1, 86, 23, elapsedMs);
   }
 }
 
@@ -773,7 +853,11 @@ function drawHuddleTable(ctx: OfficeDrawContext, cx: number, y: number): void {
 }
 
 /** Zone 3 (Pantry): Hot/Cold Water Cooler tucked against left wall (separate Y-sort item). */
-function drawPantryCooler(ctx: OfficeDrawContext): void {
+function drawPantryCooler(
+  ctx: OfficeDrawContext,
+  elapsedMs: number,
+  interactions?: OfficeInteractionState,
+): void {
   const wx = 10;
   const wy = 128;
   shadow(ctx, wx + 6, wy + 22, 14, 4, 0.25);
@@ -784,13 +868,25 @@ function drawPantryCooler(ctx: OfficeDrawContext): void {
   box(ctx, wx + 1, wy - 1, 10, 9, F.water, F.metalOutline, F.waterHi);
   rect(ctx, wx + 2, wy + 1, 2, 5, F.waterHi);
   rect(ctx, wx + 3, wy - 3, 6, 2, F.waterShade);
+  if (hasActiveObjectEffect(interactions, 'cooler')) {
+    const p = objectEffectProgress(interactions, 'cooler');
+    alphaRect(ctx, 0.85 * (1 - p), wx + 5, wy + 5 - Math.round(p * 6), 2, 2, F.white);
+  }
+  if (hoveredObjectId(interactions) === 'cooler') {
+    drawOutlineHighlight(ctx, wx - 1, wy - 3, 14, 25, elapsedMs);
+  }
 }
 
 /** Zone 3 (Pantry): 2.5D Coffee Bar Counter, Espresso Machine, Mini Fridge & Recycling Bin. */
-function drawPantryCounter(ctx: OfficeDrawContext, elapsedMs: number): void {
+function drawPantryCounter(
+  ctx: OfficeDrawContext,
+  elapsedMs: number,
+  interactions?: OfficeInteractionState,
+): void {
   const cx = 14;
   const cy = 155;
   const cw = 76;
+  const hoverObj = hoveredObjectId(interactions);
   shadow(ctx, cx + cw / 2, cy + 17, cw + 4, 5, 0.26);
   box(ctx, cx, cy + 5, cw, 11, F.woodFront, F.woodOutline, F.woodShade);
   for (let i = cx + 4; i < cx + cw - 12; i += 18) {
@@ -801,15 +897,22 @@ function drawPantryCounter(ctx: OfficeDrawContext, elapsedMs: number): void {
   box(ctx, cx - 1, cy, cw + 2, 5, F.woodHi, F.woodOutline, F.paper);
   rect(ctx, cx, cy + 4, cw, 1, F.wood);
 
-  // Espresso / Coffee Machine on counter with live ready LED & gentle steam.
+  // Espresso / Coffee Machine on counter with live ready LED & brew burst on click!
   box(ctx, cx + 6, cy - 10, 12, 10, F.espresso, F.outline, F.espressoHi);
   rect(ctx, cx + 8, cy - 5, 8, 4, F.dark);
   rect(ctx, cx + 10, cy - 3, 3, 2, F.white);
-  const ledOn = elapsedMs <= 0 || wave(elapsedMs, 2200) < 0.7;
-  rect(ctx, cx + 15, cy - 8, 2, 1, ledOn ? F.screenOn : F.espressoAccent);
+  const brewing = hasActiveObjectEffect(interactions, 'espresso');
+  const ledOn = brewing || elapsedMs <= 0 || wave(elapsedMs, 2200) < 0.7;
+  rect(ctx, cx + 15, cy - 8, 2, 1, brewing ? F.screenWarn : ledOn ? F.screenOn : F.espressoAccent);
   if (elapsedMs > 0) {
-    const ph = wave(elapsedMs, 2400);
-    alphaRect(ctx, 0.32 * (1 - ph), cx + 11, cy - 12 - ph * 5, 1, 1, F.white);
+    const steamCount = brewing ? 4 : 1;
+    for (let i = 0; i < steamCount; i++) {
+      const ph = wave(elapsedMs, brewing ? 900 : 2400, i * 0.25);
+      alphaRect(ctx, (brewing ? 0.65 : 0.32) * (1 - ph), cx + 9 + i * 2, cy - 12 - ph * 7, 1, 1, F.white);
+    }
+  }
+  if (hoverObj === 'espresso') {
+    drawOutlineHighlight(ctx, cx + 5, cy - 11, 14, 12, elapsedMs);
   }
 
   // Neatly arranged ceramic mugs & biscuit jar.
@@ -829,6 +932,9 @@ function drawPantryCounter(ctx: OfficeDrawContext, elapsedMs: number): void {
   rect(ctx, fx + 1, fy + 7, 15, 1, F.fridgeShade);
   rect(ctx, fx + 13, fy + 3, 1, 3, F.metalDk);
   rect(ctx, fx + 13, fy + 10, 1, 5, F.metalDk);
+  if (hoverObj === 'fridge' || hasActiveObjectEffect(interactions, 'fridge')) {
+    drawOutlineHighlight(ctx, fx - 1, fy - 1, 19, 24, elapsedMs);
+  }
 
   // Office Trash / Recycling Bin neatly beside the fridge.
   const bx = 114;
@@ -853,10 +959,18 @@ function drawCabinet(ctx: OfficeDrawContext, x: number, y: number, s: number): v
   }
 }
 
-/** Zone 4 (Tech): Server rack with animated blinking green/amber/cyan LEDs & light bloom. */
-function drawRack(ctx: OfficeDrawContext, x: number, y: number, s: number, elapsedMs: number): void {
+/** Zone 4 (Tech): Server rack with animated blinking LEDs & click diagnostics chase! */
+function drawRack(
+  ctx: OfficeDrawContext,
+  x: number,
+  y: number,
+  s: number,
+  elapsedMs: number,
+  interactions?: OfficeInteractionState,
+): void {
   const w = Math.round(18 * s);
   const h = Math.round(28 * s);
+  const diag = s >= 0.8 && hasActiveObjectEffect(interactions, 'server');
   shadow(ctx, x + w / 2, y + h + 1, w + 3, 5 * s, 0.28);
   box(ctx, x, y, w, h, F.metalDk, F.metalOutline, F.metal);
   const rowH = (h - 4 * s) / 5;
@@ -864,22 +978,29 @@ function drawRack(ctx: OfficeDrawContext, x: number, y: number, s: number, elaps
     const sy = y + 2 * s + r * rowH;
     rect(ctx, x + 2 * s, sy, w - 7 * s, Math.max(1, rowH - 2 * s), F.screen);
     rect(ctx, x + 3 * s, sy + 1, w - 9 * s, 1, F.metalMid);
-    const lit = wave(elapsedMs + x * 11, 1100 + r * 140, r * 0.27) < 0.55;
+    const lit = diag || wave(elapsedMs + x * 11, diag ? 350 : 1100 + r * 140, r * 0.27) < 0.55;
     const led = !lit
       ? F.metalDk
-      : r % 3 === 0
-        ? F.screenOn
-        : r % 3 === 1
-          ? F.screenWarn
-          : F.screenBlue;
+      : diag
+        ? r % 2 === 0
+          ? F.screenOn
+          : F.screenBlue
+        : r % 3 === 0
+          ? F.screenOn
+          : r % 3 === 1
+            ? F.screenWarn
+            : F.screenBlue;
     rect(ctx, x + w - 4 * s, sy + 1, Math.max(1, 2 * s), Math.max(1, 2 * s), led);
     if (lit && elapsedMs > 0) {
-      alphaRect(ctx, 0.18, x + w - 5 * s, sy, 4 * s, 4 * s, led);
+      alphaRect(ctx, diag ? 0.35 : 0.18, x + w - 5 * s, sy, 4 * s, 4 * s, led);
     }
   }
   if (elapsedMs > 0) {
-    const scan = wave(elapsedMs + x * 17, 3000);
-    alphaRect(ctx, 0.18, x + 2 * s, y + 2 * s + scan * (h - 5 * s), w - 4 * s, 1, F.screenBlue);
+    const scan = wave(elapsedMs + x * 17, diag ? 900 : 3000);
+    alphaRect(ctx, diag ? 0.35 : 0.18, x + 2 * s, y + 2 * s + scan * (h - 5 * s), w - 4 * s, 1, F.screenBlue);
+  }
+  if (s >= 0.8 && hoveredObjectId(interactions) === 'server') {
+    drawOutlineHighlight(ctx, x - 1, y - 1, w + 2, h + 2, elapsedMs);
   }
 }
 
@@ -896,7 +1017,14 @@ function drawStorageBoxes(ctx: OfficeDrawContext, cx: number, y: number, s: numb
 }
 
 /** Zone 4 (Lounge): Compact oak bookcase positioned 100% inside the lounge woven rug. */
-function drawBookcase(ctx: OfficeDrawContext, x: number, y: number, s: number): void {
+function drawBookcase(
+  ctx: OfficeDrawContext,
+  x: number,
+  y: number,
+  s: number,
+  elapsedMs = 0,
+  interactions?: OfficeInteractionState,
+): void {
   const w = Math.round(24 * s);
   const h = Math.round(24 * s);
   shadow(ctx, x + w / 2, y + h + 1, w + 3, 4 * s, 0.25);
@@ -926,6 +1054,9 @@ function drawBookcase(ctx: OfficeDrawContext, x: number, y: number, s: number): 
     rect(ctx, x + 1, y - 4, 7, 2, F.plant);
     rect(ctx, x + 3, y - 5, 3, 1, F.plantHi);
     rect(ctx, x + 1, y - 2, 1, 4, F.plantShade);
+    if (hoveredObjectId(interactions) === 'bookcase' || hasActiveObjectEffect(interactions, 'bookcase')) {
+      drawOutlineHighlight(ctx, x - 1, y - 1, w + 2, h + 2, elapsedMs);
+    }
   }
 }
 
@@ -1013,6 +1144,7 @@ function drawStation(
   mode: OfficeSceneMode,
   active: boolean,
   elapsedMs: number,
+  interactions?: OfficeInteractionState,
 ): void {
   const s = mode === 'shared' ? 0.55 : 1;
   const point = furniturePoint(zone, station);
@@ -1066,13 +1198,13 @@ function drawStation(
       );
       break;
     case 'library':
-      drawBookcase(ctx, x - 12 * s, y - 24 * s, s);
+      drawBookcase(ctx, x - 12 * s, y - 24 * s, s, elapsedMs, interactions);
       break;
     case 'cabinet':
       drawCabinet(ctx, x - 9 * s, y - 20 * s, s);
       break;
     case 'terminal':
-      drawRack(ctx, x - 9 * s, y - 28 * s, s, elapsedMs);
+      drawRack(ctx, x - 9 * s, y - 28 * s, s, elapsedMs, interactions);
       break;
     case 'lounge':
       drawSofa(ctx, x, y, s);
@@ -1141,24 +1273,43 @@ function drawSceneCharacters(
   pal: SpritePalette,
   chars: SceneCharacter[],
   elapsedMs: number,
+  interactions?: OfficeInteractionState,
 ): void {
+  const hoveredAgentId = interactions?.hover?.kind === 'agent' ? interactions.hover.id : null;
   for (const ch of chars) {
-    const frame = animationFrame(ch.pose, elapsedMs + (ch.persona.seed % 900));
-    const airborne = (ch.pose === 'delegating' || ch.pose === 'waiting') && frame % 2 === 1;
+    const reaction = elapsedMs > 0 ? activeReactionFor(interactions, ch.id) : null;
+    const effectivePose =
+      reaction?.kind === 'startle'
+        ? 'waiting'
+        : reaction?.kind === 'ping'
+          ? 'delegating'
+          : ch.pose;
+    const frame = animationFrame(effectivePose, elapsedMs + (ch.persona.seed % 900));
+    const airborne = (effectivePose === 'delegating' || effectivePose === 'waiting') && frame % 2 === 1;
     const shadowW = airborne ? 10 : 14;
     alphaRect(ctx, 0.26, ch.x - shadowW / 2 + 1, ch.y - 2, shadowW - 2, 2, ROOM.shadow);
     alphaRect(ctx, 0.26, ch.x - shadowW / 2, ch.y - 1, shadowW, 1, ROOM.shadow);
 
+    if (hoveredAgentId === ch.id) {
+      const a = 0.55 + 0.35 * pulse(elapsedMs, 900);
+      alphaRect(ctx, a, ch.x - 9, ch.y - 2, 18, 3, '#fff3c4');
+    }
+
     const visualH = characterVisualHeight(ch.persona);
-    if (ch.pose === 'waiting') {
+    if (effectivePose === 'waiting') {
       const p = pulse(elapsedMs + ch.persona.seed * 31, 1300);
       const spread = 9 + Math.round(p * 4);
       alphaRect(ctx, 0.5 * (1 - p), ch.x - spread - 2, ch.y - 1, 2, 1, pal.live);
       alphaRect(ctx, 0.5 * (1 - p), ch.x + spread, ch.y - 1, 2, 1, pal.live);
     }
-    // Avoid duplicate overhead FX: when a speech/status bubble (like ✓ for done) is active,
-    // skip floating Zzz so the two never overlap.
-    if (ch.pose === 'sleeping' && elapsedMs > 0 && bubbleForAgent(ch.agent) === null) {
+    // Avoid duplicate overhead FX: when a speech/status bubble (like ✓ for done) or reaction
+    // is active, skip floating Zzz so the two never overlap.
+    if (
+      effectivePose === 'sleeping' &&
+      elapsedMs > 0 &&
+      !reaction &&
+      bubbleForAgent(ch.agent) === null
+    ) {
       const p = wave(elapsedMs + ch.persona.seed * 53, 2800);
       drawZ(
         ctx,
@@ -1179,10 +1330,10 @@ function drawSceneCharacters(
       }
     }
     if (
-      (ch.pose === 'typing' ||
-        ch.pose === 'running' ||
-        ch.pose === 'editing' ||
-        ch.pose === 'searching') &&
+      (effectivePose === 'typing' ||
+        effectivePose === 'running' ||
+        effectivePose === 'editing' ||
+        effectivePose === 'searching') &&
       elapsedMs > 0
     ) {
       const ph = wave(elapsedMs + (ch.persona.seed % 700), 1100);
@@ -1193,7 +1344,7 @@ function drawSceneCharacters(
         alphaRect(ctx, 0.85 * (1 - ph / 0.45), ch.x - side * 5, ch.y - 15 - Math.round(lift * 0.7), 1, 1, '#34d399');
       }
     }
-    if (ch.pose === 'delegating' && elapsedMs > 0) {
+    if (effectivePose === 'delegating' && elapsedMs > 0) {
       const ph = wave(elapsedMs + ch.persona.seed * 29, 1400);
       const pts = [
         [-9, -visualH + 1],
@@ -1214,7 +1365,7 @@ function drawSceneCharacters(
         y: ch.y,
         scale: CHAR_SCALE,
         persona: ch.persona,
-        pose: ch.pose,
+        pose: effectivePose,
         frame,
         facing: ch.facing,
       },
@@ -1233,9 +1384,10 @@ function drawBubble(
 ): void {
   const fontSize = 6;
   const glyph = bubble.text.length <= 1;
-  const text = glyph ? bubble.text : fitText(ctx, bubble.text, 50, fontSize);
+  const maxTextW = bubble.tone === 'info' ? 92 : 50;
+  const text = glyph ? bubble.text : fitText(ctx, bubble.text, maxTextW, fontSize);
   const textWidth = glyph ? 4 : measure(ctx, text, fontSize);
-  const w = Math.max(10, Math.min(58, Math.round(textWidth + 8)));
+  const w = Math.max(10, Math.min(maxTextW + 10, Math.round(textWidth + 8)));
   const h = 11;
   const tone =
     bubble.tone === 'wait'
@@ -1270,8 +1422,9 @@ function drawBubble(
   rect(ctx, bx, by, w, h, F.paper);
   rect(ctx, bx, by, w, 1, F.white);
   rect(ctx, bx, by + h - 1, w, 1, tone);
-  rect(ctx, Math.round(ch.x) - 1, by + h, 3, 2, F.outline);
-  rect(ctx, Math.round(ch.x), by + h, 1, 1, F.paper);
+  const tailX = Math.max(bx + 2, Math.min(bx + w - 3, Math.round(ch.x)));
+  rect(ctx, tailX - 1, by + h, 3, 2, F.outline);
+  rect(ctx, tailX, by + h, 1, 1, F.paper);
   drawText(ctx, text, bx + w / 2, by + h / 2 - 0.5, bubble.tone === 'neutral' ? F.dark : tone, fontSize);
 }
 
@@ -1280,10 +1433,14 @@ function drawSceneBubbles(
   zones: SceneZone[],
   chars: SceneCharacter[],
   elapsedMs: number,
+  interactions?: OfficeInteractionState,
 ): void {
   const byZone = new Map(zones.map((z) => [z.index, z]));
   for (const ch of chars) {
-    const bubble = bubbleForAgent(ch.agent);
+    const reaction = elapsedMs > 0 ? activeReactionFor(interactions, ch.id) : null;
+    const bubble: OfficeBubble | null = reaction
+      ? { text: reaction.text, tone: reaction.kind === 'startle' ? 'wait' : 'info' }
+      : bubbleForAgent(ch.agent);
     if (!bubble) continue;
     drawBubble(ctx, bubble, ch, byZone.get(ch.zoneIndex) ?? null, elapsedMs);
   }
@@ -1333,6 +1490,7 @@ export function drawOfficeFrame(
   palette: SpritePalette,
   mode: OfficeSceneMode,
   elapsedMs = 0,
+  interactions?: OfficeInteractionState,
 ): void {
   const zones = scene.getZones();
   const activities = zoneActivities(scene);
@@ -1345,15 +1503,15 @@ export function drawOfficeFrame(
   if (mode === 'session') {
     // 1. Architecture shell: 3/4 wall, door, art, live clock, panoramic window, wall boards.
     drawWall(ctx);
-    drawWallDoor(ctx);
+    drawWallDoor(ctx, elapsedMs, interactions);
     drawFramedArt(ctx, 45, 9, 12, 13);
     drawWallClock(ctx, 61, 8, 14);
-    drawPanoramicWindow(ctx, 81, 6, 76, 22, elapsedMs);
-    drawWallMeetingBoards(ctx);
+    drawPanoramicWindow(ctx, 81, 6, 76, 22, elapsedMs, interactions);
+    drawWallMeetingBoards(ctx, elapsedMs, interactions);
     // 2. Low-contrast warm wood floor + Pantry tiles + Tech mat + Lounge woven rug + light shafts.
     drawFloor(ctx);
     drawFloorZones(ctx);
-    drawWindowLightShafts(ctx, elapsedMs);
+    drawWindowLightShafts(ctx, elapsedMs, interactions);
   }
   drawZones(ctx, palette, zones, mode, activities, elapsedMs);
   if (mode === 'shared') drawNameplates(ctx, palette, zones, activities, elapsedMs);
@@ -1386,12 +1544,12 @@ export function drawOfficeFrame(
     drawables.push({
       y: 149,
       order: 0,
-      draw: () => drawPantryCooler(ctx),
+      draw: () => drawPantryCooler(ctx, elapsedMs, interactions),
     });
     drawables.push({
       y: 171,
       order: 0,
-      draw: () => drawPantryCounter(ctx, elapsedMs),
+      draw: () => drawPantryCounter(ctx, elapsedMs, interactions),
     });
     // 4 Corner Monstera indoor plants (strictly at corners & zone edges, never in walkways).
     for (const [px, py] of [
@@ -1414,8 +1572,6 @@ export function drawOfficeFrame(
       const p = furniturePoint(zone, station);
       const isStationActive = Boolean(activeStations.get(`${zone.index}:${station}`));
 
-      // Swivel chairs sort BEHIND seated characters (y - 6) so backrests frame their shoulders,
-      // while 2.5D desks sort AT (y + 1) so walking agents below cleanly pass in front.
       if (mode === 'session' && DESK_STATIONS.has(station)) {
         if (station === 'desk') {
           drawables.push({
@@ -1443,12 +1599,11 @@ export function drawOfficeFrame(
       drawables.push({
         y: sortY,
         order: 0,
-        draw: () => drawStation(ctx, zone, station, mode, isStationActive, elapsedMs),
+        draw: () =>
+          drawStation(ctx, zone, station, mode, isStationActive, elapsedMs, interactions),
       });
     }
 
-    // Lounge coffee table participates in unified dynamic Y-sorting: hides seated feet (y=158)
-    // while letting any character walking below (y > 162) pass naturally in front.
     const loungeFeet = stationPoint(zone, 'lounge', 0);
     drawables.push({
       y: loungeFeet.y + 4,
@@ -1461,13 +1616,13 @@ export function drawOfficeFrame(
     drawables.push({
       y: ch.y - 1,
       order: 1,
-      draw: () => drawSceneCharacters(ctx, palette, [ch], elapsedMs),
+      draw: () => drawSceneCharacters(ctx, palette, [ch], elapsedMs, interactions),
     });
   }
   drawables.sort((a, b) => a.y - b.y || a.order - b.order);
   for (const d of drawables) d.draw();
 
-  drawSceneBubbles(ctx, zones, chars, elapsedMs);
+  drawSceneBubbles(ctx, zones, chars, elapsedMs, interactions);
   ctx.globalAlpha = 1;
 }
 
@@ -1518,6 +1673,18 @@ function sameMetrics(a: CanvasMetrics, b: CanvasMetrics): boolean {
  * so the canvas stays crisp at any devicePixelRatio. The page's text list is the accessible
  * alternative; the canvas carries a label.
  */
+const TOOLTIP_ROLE_LABEL: Record<Archetype, string> = {
+  lead: 'Lead',
+  builder: 'Builder',
+  validator: 'Validator',
+  documenter: 'Documenter',
+  member: 'Agent',
+};
+
+type CanvasTooltipState =
+  | { kind: 'agent'; x: number; y: number; agent: OfficeAgent }
+  | { kind: 'object'; x: number; y: number; object: InteractiveObjectDef };
+
 export function OfficeCanvas({
   mode,
   agents,
@@ -1544,6 +1711,11 @@ export function OfficeCanvas({
       typeof window !== 'undefined' && window.devicePixelRatio > 0 ? window.devicePixelRatio : 1,
     ),
   );
+  const [tooltip, setTooltip] = useState<CanvasTooltipState | null>(null);
+  const [toast, setToast] = useState<{ speaker: string; text: string } | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const interactionRef = useRef<OfficeInteractionState>(createInteractionState());
+  const startledKeyRef = useRef<string>('');
   const widthRef = useRef(stageWidth);
   widthRef.current = stageWidth;
 
@@ -1562,13 +1734,33 @@ export function OfficeCanvas({
   const resizeRef = useRef<() => void>(() => {});
   const startLoopRef = useRef<() => void>(() => {});
 
+  const showToast = (speaker: string, text: string) => {
+    setToast({ speaker, text });
+    if (toastTimerRef.current !== null && typeof window !== 'undefined') {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    if (typeof window !== 'undefined') {
+      toastTimerRef.current = window.setTimeout(() => {
+        toastTimerRef.current = null;
+        setToast(null);
+      }, 3600);
+    }
+  };
+
   const drawRef = useRef<() => void>(() => {});
   drawRef.current = () => {
     const ctx = ctxRef.current;
     if (!ctx) return;
     const palette = paletteRef.current ?? resolvePalette();
     paletteRef.current = palette;
-    drawOfficeFrame(ctx, scene, palette, mode, elapsedRef.current);
+    drawOfficeFrame(
+      ctx,
+      scene,
+      palette,
+      mode,
+      elapsedRef.current,
+      mode === 'session' ? interactionRef.current : undefined,
+    );
   };
 
   useEffect(() => {
@@ -1637,14 +1829,16 @@ export function OfficeCanvas({
       const delta = Math.max(0, now - last);
       elapsedRef.current += delta;
       const changed = scene.step(delta);
+      const interacting =
+        mode === 'session' ? stepInteractionState(interactionRef.current, delta) : false;
       const present = scene.hasPresent();
       const bucket = Math.floor(elapsedRef.current / AMBIENT_FRAME_MS);
-      if (changed || dirtyRef.current || (present && bucket !== bucketRef.current)) {
+      if (changed || interacting || dirtyRef.current || (present && bucket !== bucketRef.current)) {
         dirtyRef.current = false;
         bucketRef.current = bucket;
         drawRef.current();
       }
-      if (changed || present || dirtyRef.current) {
+      if (changed || interacting || present || dirtyRef.current) {
         rafRef.current = window.requestAnimationFrame(tick);
       }
     };
@@ -1749,6 +1943,10 @@ export function OfficeCanvas({
     return () => {
       disposedRef.current = true;
       stopLoop();
+      if (toastTimerRef.current !== null && typeof window !== 'undefined') {
+        window.clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = null;
+      }
       unwatchDpr();
       window.removeEventListener('resize', onResize);
       document.removeEventListener('visibilitychange', onVisibility);
@@ -1771,11 +1969,27 @@ export function OfficeCanvas({
   useEffect(() => {
     if (mode === 'session') scene.setAgents(agents ?? []);
     else scene.setSessions(sessions ?? []);
+    // Brief visitor entrance startle (!) once per session visit when live motion is active.
+    if (
+      mode === 'session' &&
+      !reducedRef.current &&
+      ctxRef.current &&
+      startledKeyRef.current !== sceneKey
+    ) {
+      const ids = scene
+        .getCharacters()
+        .filter((c) => c.present)
+        .map((c) => c.id);
+      if (ids.length > 0) {
+        startledKeyRef.current = sceneKey;
+        triggerStartleWave(interactionRef.current, ids, false);
+      }
+    }
     dirtyRef.current = true;
     if (reducedRef.current || !ctxRef.current) settleScene(scene);
     drawRef.current();
     startLoopRef.current();
-  }, [scene, mode, agents, sessions]);
+  }, [scene, sceneKey, mode, agents, sessions]);
 
   const toWorld = (e: { clientX: number; clientY: number }): { x: number; y: number } | null => {
     const canvas = canvasRef.current;
@@ -1807,27 +2021,111 @@ export function OfficeCanvas({
   };
 
   const onClick = (e: ReactMouseEvent<HTMLCanvasElement>) => {
-    if (mode !== 'shared' || !onOpenSession) return;
     const point = toWorld(e);
     if (!point) return;
-    const session = sessionAt(point.x, point.y);
-    if (session) onOpenSession(session);
+
+    if (mode === 'shared') {
+      if (!onOpenSession) return;
+      const session = sessionAt(point.x, point.y);
+      if (session) onOpenSession(session);
+      return;
+    }
+
+    // Session mode: click any agent to ping them, or click any office object to interact!
+    const state = interactionRef.current;
+    const hitChar = scene.hitTestCharacter(point.x, point.y, 11);
+    if (hitChar) {
+      const line = pingAgent(state, hitChar.agent);
+      showToast(hitChar.agent.name, line);
+      dirtyRef.current = true;
+      drawRef.current();
+      startLoopRef.current();
+      return;
+    }
+
+    const obj = hitTestOfficeObject(point.x, point.y);
+    if (!obj) return;
+    if (obj.id === 'door') {
+      const ids = scene
+        .getCharacters()
+        .filter((c) => c.present)
+        .map((c) => c.id);
+      triggerStartleWave(state, ids, true);
+      showToast(obj.name, obj.toast);
+    } else if (obj.id === 'window') {
+      state.sky = nextSkyMode(state.sky);
+      addObjectEffect(state, 'window', 800);
+      showToast(obj.name, `Sky lighting: ${SKY_THEMES[state.sky].label}`);
+    } else {
+      addObjectEffect(state, obj.id, obj.id === 'server' ? 2800 : 2200);
+      showToast(obj.name, obj.toast);
+    }
+    dirtyRef.current = true;
+    drawRef.current();
+    startLoopRef.current();
   };
 
   const onMouseMove = (e: ReactMouseEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    if (mode !== 'shared' || !onOpenSession) {
+    const point = toWorld(e);
+    if (!point) {
       canvas.style.cursor = '';
       return;
     }
-    const point = toWorld(e);
-    canvas.style.cursor = point && sessionAt(point.x, point.y) ? 'pointer' : '';
+    if (mode === 'shared') {
+      canvas.style.cursor = onOpenSession && sessionAt(point.x, point.y) ? 'pointer' : '';
+      return;
+    }
+
+    const stage = wrapRef.current;
+    const stageRect =
+      stage && typeof stage.getBoundingClientRect === 'function'
+        ? stage.getBoundingClientRect()
+        : null;
+    const relX =
+      stageRect && stageRect.width > 0
+        ? Math.max(14, Math.min(86, ((e.clientX - stageRect.left) / stageRect.width) * 100))
+        : 50;
+    const relY =
+      stageRect && stageRect.height > 0
+        ? Math.max(18, Math.min(84, ((e.clientY - stageRect.top) / stageRect.height) * 100))
+        : 30;
+
+    const hitChar = scene.hitTestCharacter(point.x, point.y, 11);
+    if (hitChar) {
+      canvas.style.cursor = 'pointer';
+      interactionRef.current.hover = { kind: 'agent', id: hitChar.id };
+      setTooltip({ kind: 'agent', x: relX, y: relY, agent: hitChar.agent });
+      dirtyRef.current = true;
+      return;
+    }
+
+    const obj = hitTestOfficeObject(point.x, point.y);
+    if (obj) {
+      canvas.style.cursor = 'pointer';
+      interactionRef.current.hover = { kind: 'object', id: obj.id };
+      setTooltip({ kind: 'object', x: relX, y: relY, object: obj });
+      dirtyRef.current = true;
+      return;
+    }
+
+    canvas.style.cursor = '';
+    if (interactionRef.current.hover !== null) {
+      interactionRef.current.hover = null;
+      setTooltip(null);
+      dirtyRef.current = true;
+    }
   };
 
   const onMouseLeave = () => {
     const canvas = canvasRef.current;
     if (canvas) canvas.style.cursor = '';
+    if (interactionRef.current.hover !== null) {
+      interactionRef.current.hover = null;
+      setTooltip(null);
+      dirtyRef.current = true;
+    }
   };
 
   return (
@@ -1847,6 +2145,44 @@ export function OfficeCanvas({
           onMouseMove={onMouseMove}
           onMouseLeave={onMouseLeave}
         />
+        {mode === 'session' && tooltip && (
+          <div
+            className={`office-tooltip${tooltip.kind === 'object' ? ' is-compact' : ''}`}
+            style={{ left: `${tooltip.x}%`, top: `${tooltip.y}%` }}
+            role="status"
+          >
+            {tooltip.kind === 'agent' ? (
+              <>
+                <div className="office-tooltip-head">
+                  <span className="office-tooltip-name">{tooltip.agent.name}</span>
+                  <span className="office-tooltip-role">
+                    {TOOLTIP_ROLE_LABEL[archetypeForAgent(tooltip.agent)]}
+                  </span>
+                </div>
+                {tooltip.agent.purpose && (
+                  <p className="office-tooltip-purpose">{tooltip.agent.purpose}</p>
+                )}
+                <div className="office-tooltip-meta">
+                  <span>{agentActivityLabel(tooltip.agent)}</span>
+                  <span className="office-tooltip-hint">Click to ping</span>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="office-tooltip-head">
+                  <span className="office-tooltip-name">{tooltip.object.name}</span>
+                </div>
+                <p className="office-tooltip-purpose">{tooltip.object.hint}</p>
+              </>
+            )}
+          </div>
+        )}
+        {mode === 'session' && toast && (
+          <div className="office-toast" role="status" aria-live="polite">
+            <span className="office-toast-who">{toast.speaker}</span>
+            <span className="office-toast-text">{toast.text}</span>
+          </div>
+        )}
       </div>
       <ResizeHandle
         side="left"

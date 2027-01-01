@@ -1,6 +1,61 @@
 // 16-bit Top-Down 2.5D RPG office palette: warm, cozy, low-contrast architecture with
 // hue-shifted dark outlines (never flat #000000) so the 24x28 chibi agents pop crisply.
 
+export type SkyMode = 'dusk' | 'night' | 'day';
+
+export const SKY_THEMES: Record<
+  SkyMode,
+  {
+    readonly label: string;
+    readonly top: string;
+    readonly mid: string;
+    readonly bot: string;
+    readonly shaft: string;
+    readonly shaftCore: string;
+    readonly stars: boolean;
+    readonly moon: boolean;
+    readonly sun: boolean;
+    readonly clouds: boolean;
+  }
+> = {
+  dusk: {
+    label: 'Cozy dusk',
+    top: '#243554',
+    mid: '#375078',
+    bot: '#6b7fa3',
+    shaft: '#cce0ff',
+    shaftCore: '#fff4d6',
+    stars: true,
+    moon: true,
+    sun: false,
+    clouds: false,
+  },
+  night: {
+    label: 'Starry moonlight',
+    top: '#141e33',
+    mid: '#1f2e4d',
+    bot: '#2e4166',
+    shaft: '#a6c8ff',
+    shaftCore: '#d9e8ff',
+    stars: true,
+    moon: true,
+    sun: false,
+    clouds: false,
+  },
+  day: {
+    label: 'Sunny daytime',
+    top: '#5ca3e6',
+    mid: '#87c2f5',
+    bot: '#c8e4fb',
+    shaft: '#fff5d1',
+    shaftCore: '#fffbeb',
+    stars: false,
+    moon: false,
+    sun: true,
+    clouds: true,
+  },
+};
+
 /** Room shell: warm cream plaster, cedar wainscoting, low-contrast honey-birch planks,
  *  light pantry tiles, soft sage lounge rug, and twilight-to-dusk window sky. */
 export const ROOM = {
@@ -53,6 +108,8 @@ export const ROOM = {
   glassGlint: '#a5c2e2',
   star: '#f8f2dc',
   moon: '#f7e7b8',
+  sun: '#ffe07a',
+  cloud: '#f4f8fc',
   sunShaft: '#fff4d6',
   moonShaft: '#cce0ff',
 } as const;
