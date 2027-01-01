@@ -135,26 +135,23 @@ export function selectSharedSessions(sessions: OfficeSessionView[]): {
 /* ---------- Zone geometry and stations ---------- */
 
 const STATION_SPOTS: Record<OfficeStation, { fx: number; fy: number }> = {
-  // Back wall row: the entrance at the door, then the boards the crew gathers at.
-  door: { fx: 0.04, fy: 0.3 },
-  whiteboard: { fx: 0.633, fy: 0.403 },
-  planning: { fx: 0.78, fy: 0.403 },
-  // Desk row: the lead's desk and the shared bench.
-  lead: { fx: 0.213, fy: 0.455 },
-  desk: { fx: 0.44, fy: 0.455 },
-  // Right side: shelves, rack and the archive crates. The shelf and rack stand a couple of
-  // pixels deeper than the character so the two layers read as separate.
-  library: { fx: 0.747, fy: 0.59 },
-  terminal: { fx: 0.84, fy: 0.584 },
-  archive: { fx: 0.947, fy: 0.7 },
-  // Left side: filing cabinet, workbench, warning board. The cabinet's owner stands a step
-  // down and to the right of it, clear of the drawers.
-  cabinet: { fx: 0.1, fy: 0.643 },
-  workbench: { fx: 0.187, fy: 0.753 },
-  failed: { fx: 0.373, fy: 0.753 },
-  // Lounge sofa at the bottom right: the sitter sits low enough that the coffee table (drawn
-  // in the foreground pass) hides their feet.
-  lounge: { fx: 0.807, fy: 0.961 },
+  // Entryway: right in front of the tall wooden office door.
+  door: { fx: 0.05, fy: 0.273 },
+  // Zone 1 — Work Zone (2x2 2.5D workstation cluster, shifted right clear of entry mat):
+  lead: { fx: 0.233, fy: 0.364 },
+  desk: { fx: 0.42, fy: 0.364 },
+  workbench: { fx: 0.233, fy: 0.584 },
+  failed: { fx: 0.42, fy: 0.584 },
+  // Zone 2 — Brainstorm / Meeting Corner (right at wall whiteboard/Kanban + huddle table):
+  whiteboard: { fx: 0.62, fy: 0.338 },
+  planning: { fx: 0.727, fy: 0.338 },
+  // Zone 3 — Tech & Storage Corner (top-right):
+  cabinet: { fx: 0.873, fy: 0.377 },
+  terminal: { fx: 0.96, fy: 0.377 },
+  archive: { fx: 0.947, fy: 0.571 },
+  // Zone 4 — Chill / Lounge (bottom-right: bookcase inside rug & plush sofa + coffee table):
+  library: { fx: 0.613, fy: 0.883 },
+  lounge: { fx: 0.827, fy: 0.922 },
 };
 
 function zoneUnit(zone: SceneZone): number {
@@ -174,9 +171,10 @@ function interior(zone: SceneZone): { left: number; top: number; right: number; 
 }
 
 function clampPoint(zone: SceneZone, p: Point): Point {
+  const minY = zone.height <= 70 ? zone.y + 24 : zone.y + 17;
   return {
     x: Math.min(zone.x + zone.width - 3, Math.max(zone.x + 3, p.x)),
-    y: Math.min(zone.y + zone.height - 2, Math.max(zone.y + 17, p.y)),
+    y: Math.min(zone.y + zone.height - 2, Math.max(minY, p.y)),
   };
 }
 
@@ -189,7 +187,7 @@ export function stationPoint(zone: SceneZone, station: OfficeStation, slot = 0):
     y: box.top + spot.fy * (box.bottom - box.top),
   };
   if (slot <= 0) return clampPoint(zone, base);
-  const spacing = 15 * zoneUnit(zone);
+  const spacing = 18 * zoneUnit(zone);
   const side = slot % 2 === 1 ? -1 : 1;
   const ring = Math.ceil(slot / 2);
   return clampPoint(zone, {
@@ -249,6 +247,20 @@ function simplifyPath(from: Point, points: Point[]): Point[] {
   return out;
 }
 
+/** Soft step cost so session-mode agents follow open corridors around heavy furniture. */
+function tileStepCost(zone: SceneZone, nx: number, ny: number): number {
+  if (zone.width < WORLD_W) return 1;
+  // Back wall band (y < 40)
+  if (ny <= 3) return 8;
+  // Pantry counter & mini-fridge footprint (bottom-left)
+  if (ny >= 14 && nx <= 12) return 6;
+  // Meeting corner huddle table footprint
+  if (ny === 7 && nx >= 19 && nx <= 23) return 6;
+  // Lounge bookcase body (neatly inside rug)
+  if (ny >= 12 && ny <= 14 && nx >= 18 && nx <= 20) return 5;
+  return 1;
+}
+
 /** A* over the walk grid clipped to the zone rectangle; returns waypoints ending at `to`. */
 function findPath(zone: SceneZone, from: Point, to: Point): Point[] {
   const xMin = Math.max(0, Math.floor(zone.x / TILE));
@@ -296,7 +308,7 @@ function findPath(zone: SceneZone, from: Point, to: Point): Point[] {
       if (nx < xMin || nx > xMax || ny < yMin || ny > yMax) continue;
       const ni = ny * GRID_W + nx;
       if (closed[ni]) continue;
-      const tentative = gScore[current]! + 1;
+      const tentative = gScore[current]! + tileStepCost(zone, nx, ny);
       if (tentative < gScore[ni]!) {
         gScore[ni] = tentative;
         fScore[ni] = tentative + Math.abs(gx - nx) + Math.abs(gy - ny);
@@ -516,7 +528,7 @@ export class OfficeScene {
   }
 
   /** Nearest present character whose sprite covers logical point (x, y), or null. */
-  hitTestCharacter(x: number, y: number, radius = 7): SceneCharacter | null {
+  hitTestCharacter(x: number, y: number, radius = 10): SceneCharacter | null {
     let best: Character | null = null;
     let bestDist = Infinity;
     for (const ch of this.characters) {

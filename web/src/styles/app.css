@@ -5808,6 +5808,24 @@ button.composer-branch:hover {
 .office-agent-row:last-child {
   border-bottom: none;
 }
+.office-agent-avatar-wrap {
+  flex: 0 0 28px;
+  width: 28px;
+  height: 36px;
+  display: inline-flex;
+  align-items: flex-end;
+  justify-content: center;
+  border-radius: var(--r-sm);
+  background: var(--n1);
+  border: 1px solid var(--n2);
+  overflow: hidden;
+}
+.office-agent-avatar {
+  display: block;
+  width: 24px;
+  height: 36px;
+  image-rendering: pixelated;
+}
 .office-role-badge {
   flex: 0 0 76px;
   width: 76px;

@@ -31,12 +31,15 @@ import {
 import {
   CHARACTER_FPS,
   SPRITE_H,
+  SPRITE_HEADROOM,
   SPRITE_W,
   WALK_FPS,
   animationFrame,
   archetypeForAgent,
   characterColors,
   characterPixels,
+  characterSvgRects,
+  characterVisualHeight,
   drawCharacter,
   hashSeed,
   hueForSeed,
@@ -45,12 +48,19 @@ import {
   type Persona,
 } from '../web/src/util/officeSprites.js';
 import {
-  HAIRS,
-  PANTS,
-  SHIRTS,
-  SKINS,
-  SPRITE_FIXED,
-} from '../web/src/util/officeArt.js';
+  HAIR_SWATCHES,
+  OUTFIT_SWATCHES,
+  PANTS_SWATCHES,
+  SKIN_PALETTES,
+  makeHueShiftedRamp,
+} from '../web/src/util/pixelAgent/palette.js';
+import {
+  CANONICAL_POSES,
+  PRESET_CHARACTERS,
+  composeModularPixels,
+  generateAgentFromSeed,
+  pixelsToSvgRects,
+} from '../web/src/util/pixelAgent/compositor.js';
 import {
   DEFAULT_OFFICE_WIDTH,
   MAX_OFFICE_WIDTH,
@@ -238,7 +248,15 @@ describe('officeSprites: personas and palette', () => {
     assert.equal(hueForSeed('abc'), hueForSeed('abc'));
     assert.ok(hueForSeed('abc') >= 0 && hueForSeed('abc') < 360);
     assert.notEqual(hashSeed('a'), hashSeed('b'));
-    for (const file of ['officeActivity.ts', 'officeScene.ts', 'officeSprites.ts', 'officeArt.ts']) {
+    for (const file of [
+      'officeActivity.ts',
+      'officeScene.ts',
+      'officeSprites.ts',
+      'officeArt.ts',
+      'pixelAgent/palette.ts',
+      'pixelAgent/layers.ts',
+      'pixelAgent/compositor.ts',
+    ]) {
       const src = fs.readFileSync(path.join(WEB_UTIL, file), 'utf8');
       // Comments may mention them; only actual calls are forbidden.
       assert.doesNotMatch(src, /\bMath\s*\.\s*random\s*\(/, file);
@@ -307,7 +325,9 @@ describe('officeSprites: geometric characters', () => {
   ];
   const topRow = (pixels: { y: number }[]) => Math.min(...pixels.map((p) => p.y));
 
-  it('draws every archetype and pose inside the 16x24 sprite box', () => {
+  it('draws every archetype and pose inside the 24x36 modular sprite box', () => {
+    assert.equal(SPRITE_W, 24);
+    assert.equal(SPRITE_H, 36);
     for (const persona of personas) {
       for (const pose of POSES) {
         for (const facing of ['right', 'left'] as const) {
@@ -340,14 +360,18 @@ describe('officeSprites: geometric characters', () => {
     assert.equal(new Set(variants).size, variants.length);
   });
 
-  it('paints each persona from the curated cast and keeps a crew off one solid colour', () => {
+  it('paints each persona from the 16-bit hue-shifted palette and keeps a crew off one solid colour', () => {
+    const skinMids = new Set(Object.values(SKIN_PALETTES).map((p) => p.m));
+    const hairMids = new Set(HAIR_SWATCHES.map((hex) => makeHueShiftedRamp(hex).m));
+    const shirtMids = new Set(OUTFIT_SWATCHES.map((hex) => makeHueShiftedRamp(hex).m));
+    const pantsMids = new Set(PANTS_SWATCHES.map((hex) => makeHueShiftedRamp(hex).m));
     for (const persona of personas) {
       const c = characterColors(persona);
       assert.deepEqual(c, characterColors(persona), 'colours are stable for a persona');
-      assert.ok(SKINS.some(([base]) => base === c.skin), 'skin from the skin ramps');
-      assert.ok(HAIRS.some(([base]) => base === c.hair), 'hair from the hair ramps');
-      assert.ok(SHIRTS.some(([base]) => base === c.shirt), 'shirt from the shirt ramps');
-      assert.ok(PANTS.some(([base]) => base === c.pants), 'trousers from the trouser tones');
+      assert.ok(skinMids.has(c.skin), 'skin from the 16-bit skin palettes');
+      assert.ok(hairMids.has(c.hair), 'hair from the hue-shifted hair swatches');
+      assert.ok(shirtMids.has(c.shirt), 'shirt from the hue-shifted outfit swatches');
+      assert.ok(pantsMids.has(c.pants), 'trousers from the hue-shifted pants swatches');
       // A persona never wears its own hair colour as a shirt, nor a shirt as hair.
       assert.notEqual(c.shirt, c.hair);
       assert.notEqual(c.shirt, c.skin);
@@ -356,24 +380,56 @@ describe('officeSprites: geometric characters', () => {
     assert.ok(shirts.size >= 3, 'a crew is not all one colour');
   });
 
-  it('dresses the lead in a headset, the builder in a hard hat and everyone else plainly', () => {
+  it('dresses the lead in headphones, the builder in a dev cap and keeps archetypes distinct', () => {
     const main = personas[0]!;
     const builder = personas[1]!;
-    const member = personas[4]!;
-    const colorsOf = (persona: Persona) =>
-      new Set(characterPixels(persona, 'idle', 0, 'right').map((p) => p.color));
-    const mainColors = colorsOf(main);
+    const validator = personas[2]!;
+    const documenter = personas[3]!;
+    assert.equal(main.config.headgear, 'headphones');
+    assert.equal(builder.config.headgear, 'cap');
     assert.ok(
-      mainColors.has(SPRITE_FIXED.metal) || mainColors.has(SPRITE_FIXED.metalDim),
-      'the lead wears the steel headset band',
+      validator.config.faceAcc === 'glasses' || validator.config.faceAcc === 'round-glasses',
     );
-    assert.ok(colorsOf(builder).has(SPRITE_FIXED.hat), 'the builder wears the yellow hard hat');
-    assert.ok(!colorsOf(member).has(SPRITE_FIXED.hat), 'a plain member wears no hat');
-    // The headgear is the tallest thing on the sprite, and it differs between the two.
-    assert.ok(topRow(characterPixels(main, 'idle', 0, 'right')) <= 1, 'headset reaches the crown');
+    assert.equal(documenter.config.heldItem, 'book');
+    // Headgear sits above the 28px base crown inside the headroom band.
+    assert.ok(
+      topRow(characterPixels(main, 'idle', 0, 'right')) <= SPRITE_HEADROOM,
+      'headphones reach above the base head crown',
+    );
+    assert.ok(characterVisualHeight(main) >= 28 && characterVisualHeight(main) <= SPRITE_H);
     assert.notDeepEqual(
       characterPixels(main, 'idle', 0, 'right'),
       characterPixels(builder, 'idle', 0, 'right'),
+    );
+  });
+
+  it('composes all 8 pixel-agent presets, 13 canonical poses, and crisp merged SVG rects', () => {
+    const presetIds = Object.keys(PRESET_CHARACTERS);
+    assert.equal(presetIds.length, 8);
+    for (const preset of Object.values(PRESET_CHARACTERS)) {
+      for (const pose of CANONICAL_POSES) {
+        const pixels = composeModularPixels(preset.config, pose, 'idle', 0);
+        assert.ok(pixels.length > 50, `${preset.id} ${pose}`);
+        for (const px of pixels) {
+          assert.ok(px.x >= 0 && px.x < SPRITE_W && px.y >= 0 && px.y < SPRITE_H);
+          assert.match(px.color, /^#[0-9a-f]{6}$/i);
+        }
+      }
+      // Run-length SVG rect merging preserves every pixel without losing coverage.
+      const basePixels = composeModularPixels(preset.config, 'idle_0', 'idle', 0);
+      const rects = pixelsToSvgRects(basePixels);
+      assert.ok(rects.length > 0 && rects.length < basePixels.length);
+      const covered = rects.reduce((sum, r) => sum + r.w * r.h, 0);
+      assert.equal(covered, basePixels.length);
+    }
+    // Seeded generator is deterministic and varies across seeds.
+    assert.deepEqual(generateAgentFromSeed('agent-42'), generateAgentFromSeed('agent-42'));
+    assert.notDeepEqual(generateAgentFromSeed('agent-42'), generateAgentFromSeed('agent-99'));
+    // Character SVG rects match characterPixels coverage.
+    const leadRects = characterSvgRects(personas[0]!, 'typing', 0, 'right');
+    assert.equal(
+      leadRects.reduce((s, r) => s + r.w * r.h, 0),
+      characterPixels(personas[0]!, 'typing', 0, 'right').length,
     );
   });
 

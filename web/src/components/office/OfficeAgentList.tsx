@@ -1,7 +1,16 @@
+import { useMemo } from 'react';
 import { Link } from 'react-router';
 import type { OfficeAgent, OfficeSessionView } from '@kiro-desk/shared';
-import { activityKindOf } from '../../util/officeActivity.js';
-import { archetypeForAgent, type Archetype } from '../../util/officeSprites.js';
+import { activityKindOf, poseForActivity } from '../../util/officeActivity.js';
+import {
+  SPRITE_H,
+  SPRITE_W,
+  archetypeForAgent,
+  characterSvgRects,
+  hueForSeed,
+  personaForAgent,
+  type Archetype,
+} from '../../util/officeSprites.js';
 
 export type OfficeAgentTone = 'running' | 'waiting' | 'failed' | 'done' | 'idle';
 
@@ -54,13 +63,40 @@ const ROLE_LABEL: Record<Archetype, string> = {
   member: 'Agent',
 };
 
-/** One fixed-height agent row: role badge, name (and purpose), activity label. */
-export function OfficeAgentRow({ agent }: { agent: OfficeAgent }) {
+/** Crisp pixel-vector miniature of the agent's modular chibi sprite, matching the canvas. */
+function OfficeAgentAvatar({ agent, zoneHue }: { agent: OfficeAgent; zoneHue?: number }) {
+  const pose = poseForActivity(activityKindOf(agent));
+  const rects = useMemo(() => {
+    const persona = personaForAgent(agent, zoneHue);
+    return characterSvgRects(persona, pose, 0, 'right');
+  }, [agent.id, agent.role, agent.name, agent.stageName, zoneHue, pose]);
+
+  return (
+    <span className="office-agent-avatar-wrap" aria-hidden="true">
+      <svg
+        className="office-agent-avatar"
+        viewBox={`0 0 ${SPRITE_W} ${SPRITE_H}`}
+        width={SPRITE_W}
+        height={SPRITE_H}
+        shapeRendering="crispEdges"
+        focusable="false"
+      >
+        {rects.map((r, i) => (
+          <rect key={i} x={r.x} y={r.y} width={r.w} height={r.h} fill={r.color} />
+        ))}
+      </svg>
+    </span>
+  );
+}
+
+/** One fixed-height agent row: pixel avatar, role badge, name (and purpose), activity label. */
+export function OfficeAgentRow({ agent, zoneHue }: { agent: OfficeAgent; zoneHue?: number }) {
   const role = archetypeForAgent(agent);
   const label = agentActivityLabel(agent);
   const tone = agentActivityTone(agent);
   return (
     <li className="office-agent-row" data-agent-id={agent.id} data-agent-role={agent.role}>
+      <OfficeAgentAvatar agent={agent} zoneHue={zoneHue} />
       <span className={`office-role-badge is-${role}`}>{ROLE_LABEL[role]}</span>
       <span className="office-agent-main">
         <span className="office-agent-name" title={agent.name}>
@@ -84,14 +120,17 @@ export function OfficeAgentRow({ agent }: { agent: OfficeAgent }) {
 export function OfficeAgentList({
   agents,
   ariaLabel,
+  sessionId,
 }: {
   agents: OfficeAgent[];
   ariaLabel: string;
+  sessionId?: string;
 }) {
+  const zoneHue = sessionId ? hueForSeed(sessionId) : undefined;
   return (
     <ul className="office-agent-list" aria-label={ariaLabel}>
       {agents.map((agent) => (
-        <OfficeAgentRow key={agent.id} agent={agent} />
+        <OfficeAgentRow key={agent.id} agent={agent} zoneHue={zoneHue} />
       ))}
     </ul>
   );
@@ -115,6 +154,7 @@ export function OfficeSessionList({
     <div className="office-session-list">
       {sessions.map((session) => {
         const title = session.title?.trim() || 'Untitled session';
+        const zoneHue = hueForSeed(session.chatId);
         const pill = session.waitingFor
           ? {
               label: 'Waiting',
@@ -153,7 +193,7 @@ export function OfficeSessionList({
             {session.agents.length > 0 ? (
               <ul className="office-agent-list" aria-label={`Agents in ${title}`}>
                 {session.agents.map((agent) => (
-                  <OfficeAgentRow key={agent.id} agent={agent} />
+                  <OfficeAgentRow key={agent.id} agent={agent} zoneHue={zoneHue} />
                 ))}
               </ul>
             ) : (

@@ -123,7 +123,7 @@ export function SessionOfficePage({ chatId, navOpen, onToggleNav }: Props) {
           )}
 
           {agents.length > 0 ? (
-            <OfficeAgentList agents={agents} ariaLabel="Agents in this office" />
+            <OfficeAgentList agents={agents} sessionId={chatId} ariaLabel="Agents in this office" />
           ) : (
             !loading &&
             !error && (

@@ -1,16 +1,37 @@
-// Deterministic personas and the pixel-art sprite model for office characters.
-// No DOM, no assets, no Math.random: the renderer supplies the Canvas-like context and the
-// sprite colours come from officeArt. Sprites are hand-drawn 16x24 pixel maps (16 characters
-// wide, 24 rows tall) composed from layers — legs, torso, head, head accessory, held arm —
-// so a pose only swaps or nudges layers and can never deform the drawing.
-//
-// Every colour is an art-palette colour: the persona picks skin/hair from curated casts and
-// its shirt from the session's team hue, offset a step per archetype so a crew is not one
-// solid colour.
+// Deterministic personas and the modular 16-bit Chibi RPG sprite model for office characters.
+// Powered by the 12-layer pixel-agent modular engine (24x28 native body + 8px headgear headroom).
+// No DOM, no assets, no Math.random, no hard-coded hex colours in this file: all palette tokens
+// come from officeArt and pixelAgent/palette.
 
 import type { OfficeAgent } from '@kiro-desk/shared';
 import type { OfficePose } from './officeActivity.js';
-import { SPRITE_FIXED, styleForPersona, type PersonaStyleColors } from './officeArt.js';
+import type { PersonaStyleColors } from './officeArt.js';
+import {
+  COMPOSITE_H,
+  COMPOSITE_W,
+  GRID_H,
+  SPRITE_HEADROOM,
+  composeModularPixels,
+  generateAgentFromSeed,
+  pixelsToSvgRects,
+  visualHeightOf,
+  type CanonicalPose,
+  type ModularAgentConfig,
+  type SvgPixelRect,
+} from './pixelAgent/compositor.js';
+import type {
+  FaceAccessoryId,
+  HeadgearId,
+  HeldItemId,
+  ModularState,
+  OutfitStyleId,
+} from './pixelAgent/layers.js';
+import {
+  HAIR_SWATCHES,
+  OUTFIT_SWATCHES,
+  SKIN_PALETTES,
+  makeHueShiftedRamp,
+} from './pixelAgent/palette.js';
 
 export type Archetype = 'lead' | 'builder' | 'validator' | 'documenter' | 'member';
 export type Accessory = 'antenna' | 'helmet' | 'glasses' | 'book' | 'tie' | 'none';
@@ -34,20 +55,24 @@ export type PersonaColor =
 export interface Persona {
   id: string;
   archetype: Archetype;
-  /** 0..359 team hue; every member of a session/zone shares it, and it picks the shirt. */
+  /** 0..359 team hue; every member of a session/zone shares it, and it picks the outfit colour. */
   hue: number;
-  /** True for the chat's main agent; gets the headset and the lead desk. */
+  /** True for the chat's main agent; gets the headphones and the lead desk. */
   isLead: boolean;
   accessory: Accessory;
-  /** 0..2 hair silhouette: bob, long, bun. */
+  /** 0..7 hairstyle index from the modular hair catalog. */
   variant: number;
   seed: number;
+  /** Full 12-layer modular pixel-agent configuration. */
+  config: ModularAgentConfig;
 }
 
-export const SPRITE_W = 16;
-export const SPRITE_H = 24;
+export const SPRITE_W = COMPOSITE_W;
+export const SPRITE_H = COMPOSITE_H;
+export const SPRITE_BODY_H = GRID_H;
+export { SPRITE_HEADROOM };
 /** Frames per second for resting poses; walking swaps legs faster. */
-export const CHARACTER_FPS = 2;
+export const CHARACTER_FPS = 2.5;
 export const WALK_FPS = 8;
 
 /** FNV-1a 32-bit hash: stable across runs and platforms. */
@@ -132,26 +157,6 @@ function accessoryFor(archetype: Archetype, seed: number, isLead: boolean): Acce
   }
 }
 
-/** Deterministic persona for an agent. Pass the zone hue so a session's team shares a colour. */
-export function personaForAgent(
-  agent: Pick<OfficeAgent, 'id' | 'role' | 'name' | 'stageName'>,
-  zoneHue?: number,
-): Persona {
-  const seed = hashSeed(`${agent.id}|${agent.stageName ?? ''}|${agent.name}`);
-  const archetype = archetypeForAgent(agent);
-  const isLead = agent.role === 'main';
-  const hue = normalizeHue(zoneHue ?? hueForSeed(agent.id));
-  return {
-    id: agent.id,
-    archetype,
-    hue,
-    isLead,
-    accessory: accessoryFor(archetype, seed, isLead),
-    variant: seed % 3,
-    seed,
-  };
-}
-
 /** Each archetype leans a step away from the team hue so a crew is not one solid colour. */
 const ARCHETYPE_SHIRT_OFFSET: Record<Archetype, number> = {
   lead: 0,
@@ -161,9 +166,190 @@ const ARCHETYPE_SHIRT_OFFSET: Record<Archetype, number> = {
   member: 2,
 };
 
-/** The concrete colours a persona wears, picked deterministically from the curated cast. */
+/** Non-reserved pools for generic members so manual accessory overrides never collide. */
+const MEMBER_HEADGEAR: readonly HeadgearId[] = [
+  'none',
+  'none',
+  'straw-hat',
+  'beanie',
+  'cat-ears',
+  'halo',
+  'crown',
+];
+const MEMBER_FACE_ACC: readonly FaceAccessoryId[] = [
+  'none',
+  'none',
+  'none',
+  'round-glasses',
+  'shades',
+  'bandaid',
+];
+const MEMBER_HELD: readonly HeldItemId[] = ['none', 'none', 'coffee', 'wand', 'sprout'];
+const MEMBER_OUTFITS: readonly OutfitStyleId[] = [
+  'hoodie',
+  'sweater',
+  'jacket',
+  'overalls',
+  'labcoat',
+  'robe',
+];
+
+function outfitColorFor(hue: number, archetype: Archetype): string {
+  const idx =
+    (Math.floor(normalizeHue(hue) / 45) + ARCHETYPE_SHIRT_OFFSET[archetype]) %
+    OUTFIT_SWATCHES.length;
+  return OUTFIT_SWATCHES[idx]!;
+}
+
+function buildModularConfig(
+  seedInput: string,
+  seed: number,
+  archetype: Archetype,
+  hue: number,
+  isLead: boolean,
+  accessory: Accessory,
+): ModularAgentConfig {
+  const base = generateAgentFromSeed(seedInput);
+  const outfitColor = outfitColorFor(hue, archetype);
+
+  // Ensure hair never shares the exact outfit colour.
+  let hairColor = base.hairColor;
+  if (hairColor.toLowerCase() === outfitColor.toLowerCase()) {
+    const idx = HAIR_SWATCHES.findIndex((c) => c.toLowerCase() === hairColor.toLowerCase());
+    hairColor = HAIR_SWATCHES[(Math.max(0, idx) + 1) % HAIR_SWATCHES.length]!;
+  }
+
+  let outfit: OutfitStyleId = base.outfit;
+  let headgear: HeadgearId = 'none';
+  let faceAcc: FaceAccessoryId = 'none';
+  let heldItem: HeldItemId = 'none';
+
+  if (isLead) {
+    outfit = seed % 2 === 0 ? 'hoodie' : 'jacket';
+    headgear = 'headphones';
+  } else if (archetype === 'lead') {
+    outfit = 'shirt';
+    heldItem = 'badge';
+    headgear = seed % 2 === 0 ? 'crown' : 'none';
+  } else if (archetype === 'builder') {
+    outfit = seed % 2 === 0 ? 'hoodie' : 'overalls';
+    headgear = 'cap';
+    heldItem = seed % 3 === 0 ? 'coffee' : 'none';
+  } else if (archetype === 'validator') {
+    outfit = seed % 2 === 0 ? 'labcoat' : 'sweater';
+    faceAcc = seed % 2 === 0 ? 'glasses' : 'round-glasses';
+  } else if (archetype === 'documenter') {
+    outfit = 'sweater';
+    heldItem = 'book';
+    faceAcc = seed % 2 === 0 ? 'round-glasses' : 'none';
+  } else {
+    outfit = MEMBER_OUTFITS[(seed >>> 3) % MEMBER_OUTFITS.length]!;
+    headgear = MEMBER_HEADGEAR[(seed >>> 6) % MEMBER_HEADGEAR.length]!;
+    faceAcc = MEMBER_FACE_ACC[(seed >>> 9) % MEMBER_FACE_ACC.length]!;
+    heldItem = MEMBER_HELD[(seed >>> 12) % MEMBER_HELD.length]!;
+    if (accessory === 'glasses') faceAcc = 'glasses';
+    if (accessory === 'tie') {
+      outfit = 'shirt';
+      heldItem = 'badge';
+    }
+  }
+
+  return {
+    ...base,
+    hairColor,
+    outfit,
+    outfitColor,
+    faceAcc,
+    headgear,
+    heldItem,
+  };
+}
+
+/** Deterministic persona for an agent. Pass the zone hue so a session's team shares a colour. */
+export function personaForAgent(
+  agent: Pick<OfficeAgent, 'id' | 'role' | 'name' | 'stageName'>,
+  zoneHue?: number,
+): Persona {
+  const seedInput = `${agent.id}|${agent.stageName ?? ''}|${agent.name}`;
+  const seed = hashSeed(seedInput);
+  const archetype = archetypeForAgent(agent);
+  const isLead = agent.role === 'main';
+  const hue = normalizeHue(zoneHue ?? hueForSeed(agent.id));
+  const accessory = accessoryFor(archetype, seed, isLead);
+  const config = buildModularConfig(seedInput, seed, archetype, hue, isLead, accessory);
+  return {
+    id: agent.id,
+    archetype,
+    hue,
+    isLead,
+    accessory,
+    variant: seed % 8,
+    seed,
+    config,
+  };
+}
+
+/** Resolve the effective modular config, honoring any explicit accessory overrides on Persona. */
+export function resolvePersonaConfig(persona: Persona): ModularAgentConfig {
+  const cfg = persona.config;
+  switch (persona.accessory) {
+    case 'antenna':
+      return cfg.headgear === 'headphones' ? cfg : { ...cfg, headgear: 'headphones' };
+    case 'helmet':
+      return cfg.headgear === 'cap' ? cfg : { ...cfg, headgear: 'cap' };
+    case 'glasses':
+      return cfg.faceAcc === 'glasses' || cfg.faceAcc === 'round-glasses'
+        ? cfg
+        : { ...cfg, faceAcc: 'glasses' };
+    case 'book':
+      return cfg.heldItem === 'book' ? cfg : { ...cfg, heldItem: 'book' };
+    case 'tie':
+      return cfg.outfit === 'shirt' && cfg.heldItem === 'badge'
+        ? cfg
+        : { ...cfg, outfit: 'shirt', heldItem: 'badge' };
+    case 'none':
+    default: {
+      const stripHeadgear = cfg.headgear === 'headphones' || cfg.headgear === 'cap';
+      const stripFaceAcc = cfg.faceAcc === 'glasses';
+      const stripHeld = cfg.heldItem === 'book' || cfg.heldItem === 'badge';
+      const stripOutfit = cfg.outfit === 'shirt';
+      if (!stripHeadgear && !stripFaceAcc && !stripHeld && !stripOutfit) return cfg;
+      return {
+        ...cfg,
+        headgear: stripHeadgear ? 'none' : cfg.headgear,
+        faceAcc: stripFaceAcc ? 'none' : cfg.faceAcc,
+        heldItem: stripHeld ? 'none' : cfg.heldItem,
+        outfit: stripOutfit ? 'sweater' : cfg.outfit,
+      };
+    }
+  }
+}
+
+/** Visual height above feet in native pixels (for snug speech bubble & Zzz placement). */
+export function characterVisualHeight(persona: Persona): number {
+  return visualHeightOf(resolvePersonaConfig(persona));
+}
+
+/** The concrete colours a persona wears, derived from its 16-bit hue-shifted ramps. */
 export function characterColors(persona: Persona): PersonaStyleColors {
-  return styleForPersona(persona.seed, persona.hue, ARCHETYPE_SHIRT_OFFSET[persona.archetype]);
+  const cfg = resolvePersonaConfig(persona);
+  const skin = SKIN_PALETTES[cfg.skin] ?? SKIN_PALETTES.warm;
+  const hair = makeHueShiftedRamp(cfg.hairColor);
+  const shirt = makeHueShiftedRamp(cfg.outfitColor);
+  const pants = makeHueShiftedRamp(cfg.pantsColor);
+  return {
+    skin: skin.m,
+    skinShade: skin.d,
+    neck: skin.d,
+    hair: hair.m,
+    hairShade: hair.d,
+    hairHi: hair.h,
+    shirt: shirt.m,
+    shirtShade: shirt.d,
+    hem: shirt.o,
+    pants: pants.m,
+    pantsShade: pants.d,
+  };
 }
 
 /* ---------- Theme palette (bubbles, nameplates, live accents) ---------- */
@@ -253,372 +439,87 @@ export function resolveThemePalette(getVar: (name: string) => string): SpritePal
   };
 }
 
-/* ---------- Pixel maps ---------- */
+/* ---------- Pose -> Modular Animation mapping ---------- */
 
-/** A rectangular block of pixel characters: '.' is transparent, every other key is a colour. */
-type PixelMap = readonly string[];
-
-const HEAD_BOB: PixelMap = [
-  '......oooo......',
-  '....ooHHHHoo....',
-  '...oHHLLHHHHo...',
-  '..oHHHHHHHHHHo..',
-  '..oHHHHHHHHHHo..',
-  '..oHHSSHHSSHHo..',
-  '..oHSWESSWESHo..',
-  '..oHSEESSEESHo..',
-  '..oHSSSssSSSHo..',
-  '...oSSSSSSSSo...',
-  '......onno......',
-];
-
-const HEAD_LONG: PixelMap = [
-  '......oooo......',
-  '....ooHHHHoo....',
-  '...oHHLLHHHHo...',
-  '..oHHHHHHHHHHo..',
-  '..oHHHHHHHHHHo..',
-  '..oHHSSHHSSHHo..',
-  '..oHSWESSWESHo..',
-  '..oHSEESSEESHo..',
-  '..oHSSSssSSSHo..',
-  '..oHSSSSSSSSHo..',
-  '..oHonnnoooHo...',
-];
-
-const HEAD_BUN: PixelMap = [
-  '......oHHo......',
-  '....ooHLLHoo....',
-  '...oHHHHHHHHo...',
-  '..oHHLLHHHHHHo..',
-  '..oHHHHHHHHHHo..',
-  '..oHHSSHHSSHHo..',
-  '..oHSWESSWESHo..',
-  '..oHSEESSEESHo..',
-  '..oHSSSssSSSHo..',
-  '...oSSSSSSSSo...',
-  '......onno......',
-];
-
-const TORSO_IDLE: PixelMap = [
-  '....oCCCCCCo....',
-  '..oCCcCCCCcCCo..',
-  '..oCcCCCCCCcCo..',
-  '..oCcCCCCCCcCo..',
-  '..oSsCCCCCCsSo..',
-  '..oSsCCCCCCsSo..',
-  '...ovvvvvvvvo...',
-];
-
-const TORSO_TYPE_A: PixelMap = [
-  '....oCCCCCCo....',
-  '..oCCcCCCCcCCo..',
-  '..oCcCCCCCCcCo..',
-  '..oCcSSCCCCcCo..',
-  '..oCcCCCCSScCo..',
-  '..oCcCCCCCCcCo..',
-  '...ovvvvvvvvo...',
-];
-
-const TORSO_TYPE_B: PixelMap = [
-  '....oCCCCCCo....',
-  '..oCCcCCCCcCCo..',
-  '..oCcCCCCCCcCo..',
-  '..oCcCCCSScCCo..',
-  '..oCcSSCCCCcCo..',
-  '..oCcCCCCCCcCo..',
-  '...ovvvvvvvvo...',
-];
-
-const TORSO_READ: PixelMap = [
-  '....oCCCCCCo....',
-  '..oCCcCCoNNNKCo.',
-  '..oCcCCCoNnNKCo.',
-  '..oCcCCCoNnNKSo.',
-  '..oSsCSSoNnNKSo.',
-  '..oSsCCCCCCcCo..',
-  '...ovvvvvvvvo...',
-];
-
-const TORSO_WAVE: PixelMap = [
-  '....oCCCCCCo....',
-  '..oCCcCCCCcCCo..',
-  '..oCcCCCCCCcCo..',
-  '..oCcCCCCCCcCo..',
-  '..oSsCCCCCCcCo..',
-  '..oSsCCCCCCcCo..',
-  '...ovvvvvvvvo...',
-];
-
-const TORSO_CARDIGAN: PixelMap = [
-  '....oCCCCCCo....',
-  '..oCCcWWMMcCCo..',
-  '..oCcCWWMmCcCo..',
-  '..oSsCWWMmcSSo..',
-  '..oSsCWWMmcSSo..',
-  '..oSsCWWMmcSSo..',
-  '...ovvvvvvvvo...',
-];
-
-const ARM_WAVE: PixelMap = [
-  '............oSo.',
-  '............oSo.',
-  '...........oCCo.',
-  '...........oCCo.',
-  '...........oCCo.',
-];
-
-const LEGS_STAND: PixelMap = [
-  '...oPPPoPPPo....',
-  '...oPPPoPPPo....',
-  '...opppopPpo....',
-  '..oBBBBoBBBBo...',
-  '.oBBBBBoBBBBBo..',
-  '.oZZZZZoZZZZZo..',
-];
-
-const LEGS_WALK_A: PixelMap = [
-  '...oPPPooPPo....',
-  '...oPPPo.oPPo...',
-  '..oPPPo..oPpo...',
-  '..oBBBo..oBBBo..',
-  '.oBBBoo..oBBBoo.',
-  '.oZZZo....oZZZo.',
-];
-
-const LEGS_WALK_B: PixelMap = [
-  '...ooPPPPoPPo...',
-  '....oPPPoPPPo...',
-  '....oPPpoPPpo...',
-  '...oBBBBoBBBBo..',
-  '..oBBBBooBBBBo..',
-  '..oZZZZooZZZZo..',
-];
-
-const HEADSET: PixelMap = [
-  '......mmmm......',
-  '....mmo..omm....',
-  '...m........m...',
-  '..m..........m..',
-  '.oDD........DDo.',
-  '.oDD........DDo.',
-  '.oDD........DDo.',
-  '.ooo........ooo.',
-];
-
-const HELMET: PixelMap = [
-  '......oooo......',
-  '....ooYYYYoo....',
-  '...oYYyyYYYYo...',
-  '..oYYYYYYYYYYo..',
-  '.oYYyyyyyyyyYYo.',
-  '.ooooooooooooo..',
-];
-
-const GLASSES: PixelMap = [
-  '................',
-  '................',
-  '................',
-  '................',
-  '................',
-  '.....MM..MM.....',
-  '....M..MM..M....',
-  '....M..MM..M....',
-  '.....MM..MM.....',
-];
-
-const BADGE: PixelMap = [
-  '.......MM.......',
-  '......M..M......',
-  '......oKKo......',
-  '......oKkKo.....',
-  '......oKKKo.....',
-  '......oooo......',
-  '................',
-];
-
-const TIE: PixelMap = [
-  '.......DD.......',
-  '.......DD.......',
-  '......oDDo......',
-  '......oDDo......',
-  '......oDDo......',
-  '......oDDo......',
-  '.......oo.......',
-];
-
-/* ---------- Pose model ---------- */
-
-type TorsoKind = 'idle' | 'typeA' | 'typeB' | 'read' | 'wave' | 'cardigan';
-type LegsKind = 'stand' | 'walkA' | 'walkB';
-
-interface PoseFrame {
-  torso?: TorsoKind;
-  legs?: LegsKind;
-  /** Head, accessory and raised arm slide down by a pixel. */
-  bob?: number;
-  headDx?: number;
-  headDy?: number;
-  armDy?: number;
-}
-
-interface PoseAnim {
+interface PoseSpec {
   fps: number;
-  eyes?: 'closed';
-  /** Draws the raised arm layer (waving, pointing). */
-  arm?: boolean;
-  frames: readonly PoseFrame[];
+  state: ModularState;
+  frames: readonly CanonicalPose[];
+  heldOverride?: HeldItemId;
 }
 
-const IDLE: PoseAnim = { fps: CHARACTER_FPS, frames: [{}, { bob: 1 }] };
-const TYPE: PoseAnim = { fps: 5, frames: [{ torso: 'typeA' }, { torso: 'typeB', bob: 1 }] };
-const READ: PoseAnim = { fps: 2.5, frames: [{ torso: 'read' }, { torso: 'read', headDx: 1 }] };
-const WAVE: PoseAnim = {
-  fps: 3,
-  arm: true,
-  frames: [{ torso: 'wave' }, { torso: 'wave', armDy: -1, bob: 1 }],
+const IDLE_SPEC: PoseSpec = {
+  fps: CHARACTER_FPS,
+  state: 'idle',
+  frames: ['idle_0', 'idle_1', 'idle_0', 'idle_blink'],
 };
-const THINK: PoseAnim = { fps: 1.5, frames: [{}, { headDx: 1 }, {}, { bob: 1 }] };
 
-const POSE_ANIM: Record<OfficePose, PoseAnim> = {
-  idle: IDLE,
-  walk: { fps: WALK_FPS, frames: [{ legs: 'walkA' }, { legs: 'walkB', bob: 1 }] },
-  typing: TYPE,
-  editing: { ...TYPE, fps: 6 },
-  running: { ...TYPE, fps: 8 },
-  compacting: { ...TYPE, fps: 2 },
-  reading: READ,
-  browsing: READ,
-  searching: WAVE,
-  fetching: { ...WAVE, fps: 4 },
-  thinking: THINK,
-  planning: THINK,
-  delegating: { ...WAVE, fps: 2.5 },
-  waiting: { fps: 1.2, frames: [{}, { bob: 1 }, {}, { headDx: -1 }] },
-  sleeping: {
-    fps: 1,
-    eyes: 'closed',
-    frames: [{ torso: 'cardigan', headDy: 1 }, { torso: 'cardigan', headDy: 1, bob: 1 }],
+const WORK_SPEC: PoseSpec = {
+  fps: 6,
+  state: 'working',
+  frames: ['work_0', 'work_1'],
+};
+
+const THINK_SPEC: PoseSpec = {
+  fps: 2.5,
+  state: 'thinking',
+  frames: ['idle_0', 'idle_1', 'idle_0', 'idle_blink'],
+};
+
+const READ_SPEC: PoseSpec = {
+  fps: 2.5,
+  state: 'thinking',
+  frames: ['idle_0', 'idle_1', 'idle_0', 'idle_blink'],
+  heldOverride: 'book',
+};
+
+const POSE_SPEC: Record<OfficePose, PoseSpec> = {
+  idle: IDLE_SPEC,
+  walk: {
+    fps: WALK_FPS,
+    state: 'walk-right',
+    frames: ['walk_right_0', 'walk_right_1', 'walk_right_2', 'walk_right_1'],
   },
-  error: { fps: 5, frames: [{}, { headDx: -1 }, {}, { headDx: 1 }] },
+  typing: WORK_SPEC,
+  editing: { ...WORK_SPEC, fps: 7 },
+  running: { ...WORK_SPEC, fps: 8 },
+  compacting: { ...WORK_SPEC, fps: 4 },
+  reading: READ_SPEC,
+  browsing: THINK_SPEC,
+  searching: { fps: 5, state: 'working', frames: ['work_0', 'work_1', 'idle_0', 'idle_1'] },
+  fetching: { ...WORK_SPEC, fps: 5 },
+  thinking: THINK_SPEC,
+  planning: THINK_SPEC,
+  delegating: {
+    fps: 6,
+    state: 'celebrate',
+    frames: ['react_0', 'react_1', 'react_0', 'idle_0'],
+  },
+  waiting: {
+    fps: 3,
+    state: 'alert',
+    frames: ['react_0', 'react_1'],
+  },
+  sleeping: {
+    fps: 2,
+    state: 'sleeping',
+    frames: ['idle_blink', 'idle_1', 'idle_blink'],
+  },
+  error: {
+    fps: 8,
+    state: 'error',
+    frames: ['react_0', 'react_0', 'idle_0'],
+  },
 };
 
-function poseAnimFor(pose: OfficePose): PoseAnim {
-  return POSE_ANIM[pose] ?? IDLE;
-}
-
-const HEADS: readonly PixelMap[] = [HEAD_BOB, HEAD_LONG, HEAD_BUN];
-
-const TORSOS: Record<TorsoKind, PixelMap> = {
-  idle: TORSO_IDLE,
-  typeA: TORSO_TYPE_A,
-  typeB: TORSO_TYPE_B,
-  read: TORSO_READ,
-  wave: TORSO_WAVE,
-  cardigan: TORSO_CARDIGAN,
-};
-
-const LEGS: Record<LegsKind, PixelMap> = {
-  stand: LEGS_STAND,
-  walkA: LEGS_WALK_A,
-  walkB: LEGS_WALK_B,
-};
-
-/** Sleeping keeps the character's own hair and closes the eyes instead. */
-function closedEyes(head: PixelMap): PixelMap {
-  return head.map((row, y) => {
-    if (y === 6) return row.replace(/[WE]/g, 'S');
-    if (y === 7) return row.replace(/E/g, 'n');
-    return row;
-  });
-}
-
-function colorOf(ch: string, colors: PersonaStyleColors): string | null {
-  switch (ch) {
-    case 'o':
-      return SPRITE_FIXED.outline;
-    case 'S':
-      return colors.skin;
-    case 's':
-      return colors.skinShade;
-    case 'n':
-      return colors.neck;
-    case 'H':
-      return colors.hair;
-    case 'h':
-      return colors.hairShade;
-    case 'L':
-      return colors.hairHi;
-    case 'C':
-      return colors.shirt;
-    case 'c':
-      return colors.shirtShade;
-    case 'v':
-      return colors.hem;
-    case 'P':
-      return colors.pants;
-    case 'p':
-      return colors.pantsShade;
-    case 'B':
-      return SPRITE_FIXED.shoe;
-    case 'Z':
-      return SPRITE_FIXED.sole;
-    case 'E':
-      return SPRITE_FIXED.eye;
-    case 'W':
-      return SPRITE_FIXED.white;
-    case 'D':
-      return SPRITE_FIXED.dark;
-    case 'M':
-      return SPRITE_FIXED.metal;
-    case 'm':
-      return SPRITE_FIXED.metalDim;
-    case 'Y':
-      return SPRITE_FIXED.hat;
-    case 'y':
-      return SPRITE_FIXED.hatShade;
-    case 'K':
-      return SPRITE_FIXED.paper;
-    case 'k':
-      return SPRITE_FIXED.paperShade;
-    case 'N':
-      return SPRITE_FIXED.notebook;
-    case 'G':
-      return SPRITE_FIXED.notebookShade;
-    default:
-      return null;
-  }
+function poseSpecFor(pose: OfficePose): PoseSpec {
+  return POSE_SPEC[pose] ?? IDLE_SPEC;
 }
 
 export interface SpritePixel {
   x: number;
   y: number;
   color: string;
-}
-
-interface Layer {
-  rows: PixelMap;
-  y: number;
-}
-
-function blitPixels(
-  pixels: Map<string, SpritePixel>,
-  layer: Layer,
-  colors: PersonaStyleColors,
-): void {
-  for (let row = 0; row < layer.rows.length; row++) {
-    const line = layer.rows[row]!;
-    for (let col = 0; col < line.length; col++) {
-      const ch = line[col]!;
-      if (ch === '.') continue;
-      const x = col;
-      const y = layer.y + row;
-      if (x < 0 || x >= SPRITE_W || y < 0 || y >= SPRITE_H) continue;
-      const color = colorOf(ch, colors);
-      if (color === null) continue;
-      pixels.set(`${x},${y}`, { x, y, color });
-    }
-  }
 }
 
 /** The composed pixel list for a persona in a pose, frame and facing, in draw order. */
@@ -628,35 +529,34 @@ export function characterPixels(
   frame = 0,
   facing: 'left' | 'right' = 'right',
 ): SpritePixel[] {
-  const spec = poseAnimFor(pose);
+  const spec = poseSpecFor(pose);
   const count = spec.frames.length;
   const rawFrame = Number.isFinite(frame) ? Math.abs(Math.trunc(frame)) : 0;
-  const fr = spec.frames[rawFrame % count] ?? {};
-  const bob = fr.bob ?? 0;
-  const headDx = fr.headDx ?? 0;
-  const headDy = fr.headDy ?? 0;
+  const idx = rawFrame % count;
+  let poseName = spec.frames[idx] ?? 'idle_0';
+  let state = spec.state;
 
-  const colors = characterColors(persona);
-  const pixels = new Map<string, SpritePixel>();
-  const layers: Layer[] = [{ rows: LEGS[fr.legs ?? 'stand'], y: 18 }];
-  layers.push({ rows: TORSOS[fr.torso ?? 'idle'], y: 11 });
-  if (persona.accessory === 'book') layers.push({ rows: BADGE, y: 11 });
-  if (persona.accessory === 'tie') layers.push({ rows: TIE, y: 11 });
-  const head = HEADS[persona.variant % HEADS.length]!;
-  const headRows = spec.eyes === 'closed' ? closedEyes(head) : head;
-  layers.push({ rows: headRows, y: bob + headDy });
-  if (persona.accessory === 'antenna') layers.push({ rows: HEADSET, y: bob + headDy });
-  if (persona.accessory === 'helmet') layers.push({ rows: HELMET, y: bob + headDy });
-  if (persona.accessory === 'glasses') layers.push({ rows: GLASSES, y: bob + headDy });
-  if (spec.arm) layers.push({ rows: ARM_WAVE, y: 7 + (fr.armDy ?? 0) + bob });
-  for (const layer of layers) blitPixels(pixels, layer, colors);
-
-  const out = [...pixels.values()];
-  const shifted = headDx === 0 ? out : out.map((p) => ({ ...p, x: p.x + headDx }));
-  if (facing === 'left') {
-    return shifted.map((p) => ({ ...p, x: SPRITE_W - 1 - p.x }));
+  if (pose === 'walk' && facing === 'left') {
+    poseName = poseName.replace('walk_right_', 'walk_left_') as CanonicalPose;
+    state = 'walk-left';
   }
-  return shifted;
+
+  let cfg = resolvePersonaConfig(persona);
+  if (spec.heldOverride && cfg.heldItem === 'none') {
+    cfg = { ...cfg, heldItem: spec.heldOverride };
+  }
+
+  return composeModularPixels(cfg, poseName, state, rawFrame, { facing });
+}
+
+/** Merged horizontal SVG rects for rendering a crisp miniature pixel avatar in lists/cards. */
+export function characterSvgRects(
+  persona: Persona,
+  pose: OfficePose = 'idle',
+  frame = 0,
+  facing: 'left' | 'right' = 'right',
+): SvgPixelRect[] {
+  return pixelsToSvgRects(characterPixels(persona, pose, frame, facing));
 }
 
 /** A CanvasRenderingContext2D-like sink: fillRect plus a writable fillStyle. */
@@ -696,7 +596,7 @@ export function drawCharacter(
 /** Deterministic animation frame index for a pose at an elapsed time in milliseconds. */
 export function animationFrame(pose: OfficePose, elapsedMs: number): number {
   if (!Number.isFinite(elapsedMs) || elapsedMs <= 0) return 0;
-  const spec = poseAnimFor(pose);
+  const spec = poseSpecFor(pose);
   const count = spec.frames.length;
   const frame = Math.floor((elapsedMs / 1000) * spec.fps);
   return ((frame % count) + count) % count;
